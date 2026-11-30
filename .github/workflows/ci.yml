@@ -103,7 +103,7 @@ jobs:
       # macOS runners have no Docker, so the Swift tests' servers run natively here: MinIO built
       # from its own repository at a pinned release (it no longer publishes binaries or images, and
       # Homebrew's formula is deprecated), Azurite from npm at a pinned version, and the harness.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache: false
