@@ -323,7 +323,6 @@ jobs:
     # On `main`, once the Gradle jobs have saved: keeps the newest cache of each job and deletes the
     # older ones, which no run restores again. The group is the key's OS and job; a key of any other
     # shape is left alone. A re-run attempt skips it, since its saves can be older than main's head.
-    # Nothing is checked out and nothing is run.
     needs: [checks, capacitor-linux, servers-jvm]
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
