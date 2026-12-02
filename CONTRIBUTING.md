@@ -72,10 +72,12 @@ build outputs. Its key is the runner's OS, the job, the Gradle files under `andr
 Capacitor in use: the installed `@capacitor/android` for the first two jobs, and for a matrix cell
 the Capacitor release it runs, which the job looks up before restoring and then hands to the
 matrix. A run with no exact match restores the newest cache of the same job and OS and downloads
-only the difference. Any run saves when no cache matched its key exactly and the job passed, pull
-requests from forks included: GitHub confines a pull request's cache to that pull request, so
-`main` and other pull requests never restore it. A cache that can't be restored or saved doesn't
-fail the job.
+only the difference. Only runs on `main` save, at the end of a passing job when no cache matched
+its key exactly; pull requests restore `main`'s caches and save none, since GitHub confines a pull
+request's cache to that pull request and nothing else would restore it. After the Gradle jobs on
+`main`, **Drop replaced Gradle caches** keeps the newest cache of each job and OS and deletes the
+older ones; Verify doesn't wait for it. A cache that can't be restored or saved doesn't fail the
+job.
 
 Wherever Gradle is started (`npm run test:android`, `npm run verify:android`, `npm run
 test:matrix` and `npm run test:servers`, through `scripts/gradle.mjs`), a run whose error output
