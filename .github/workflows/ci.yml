@@ -72,9 +72,10 @@ jobs:
         id: capacitor-android
         run: echo "version=$(node -p "require('./node_modules/@capacitor/android/package.json').version")" >> "$GITHUB_OUTPUT"
       # The key names all that fixes the job's dependency set: the Gradle files and the
-      # @capacitor/android that settings.gradle includes. A miss restores the job's newest cache; a job
-      # that passes with no exact hit saves (a pull request's cache stays with that pull request).
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # @capacitor/android that settings.gradle includes. A miss restores the job's newest cache. Only
+      # `main` saves, at the end of a passing job with no exact hit; `cache-cleanup` drops what it replaced.
+      - id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GRADLE_CACHE }}
           key: gradle-${{ runner.os }}-checks-${{ steps.capacitor-android.outputs.version }}-${{ hashFiles('android/build.gradle', 'android/settings.gradle', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}
@@ -130,6 +131,12 @@ jobs:
         env:
           DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
         run: npm run verify:ios
+      - name: Save the Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GRADLE_CACHE }}
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   # The plugin against each Capacitor it supports (test-matrix/): the first and the newest release of
   # each major, `7` and `8` being looked up when the job runs. Installed from the packed tarball into
@@ -167,7 +174,8 @@ jobs:
           release="$(npm view "@capacitor/core@$CAPACITOR" version --json | jq -r 'if type == "array" then .[] else . end' | sort -V | tail -n 1)"
           echo "Capacitor $CAPACITOR is $release"
           echo "release=$release" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GRADLE_CACHE }}
           key: gradle-${{ runner.os }}-capacitor-${{ matrix.capacitor }}-${{ steps.capacitor.outputs.release }}-${{ hashFiles('android/build.gradle', 'android/settings.gradle', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}
@@ -177,6 +185,12 @@ jobs:
           CAPACITOR: ${{ steps.capacitor.outputs.release }}
           CELLS: js,android-app,android-tests
         run: npm run test:matrix -- "$CAPACITOR" --cells "$CELLS"
+      - name: Save the Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GRADLE_CACHE }}
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   capacitor-macos:
     name: Capacitor ${{ matrix.capacitor }} (iOS)
@@ -232,13 +246,20 @@ jobs:
         id: capacitor-android
         run: echo "version=$(node -p "require('./node_modules/@capacitor/android/package.json').version")" >> "$GITHUB_OUTPUT"
       # Keyed as in Checks.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.GRADLE_CACHE }}
           key: gradle-${{ runner.os }}-servers-jvm-${{ steps.capacitor-android.outputs.version }}-${{ hashFiles('android/build.gradle', 'android/settings.gradle', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: gradle-${{ runner.os }}-servers-jvm-
       - name: JUnit against MinIO and Azurite (compose; stops them afterwards)
         run: npm run test:servers
+      - name: Save the Gradle cache
+        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.GRADLE_CACHE }}
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
   workflows:
     name: Workflow checks
@@ -296,6 +317,37 @@ jobs:
           set -eu
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$JOBS"
+
+  cache-cleanup:
+    name: Drop replaced Gradle caches
+    # On `main`, once the Gradle jobs have saved: keeps the newest cache of each job and deletes the
+    # older ones, which no run restores again. The group is the key's OS and job; a key of any other
+    # shape is left alone. A re-run attempt skips it, since its saves can be older than main's head.
+    needs: [checks, capacitor-linux, servers-jvm]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # deletes caches
+    steps:
+      - name: Delete all but the newest cache of each job
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          stale="$(gh api --paginate "repos/$REPO/actions/caches?ref=refs/heads/main&key=gradle-&per_page=100" \
+            --jq '.actions_caches[] | [.id, .key, .created_at] | @tsv' |
+            jq -rRs 'split("\n") | map(select(length > 0) | split("\t") | {id: .[0], key: .[1], at: .[2],
+              group: ([.[1] | match("^gradle-[^-]+-(checks|servers-jvm|capacitor-[^-]+)-") | .string] | .[0])})
+              | map(select(.group != null)) | group_by(.group) | map(sort_by(.at) | .[:-1][]) | .[] | "\(.id)\t\(.key)"')"
+          if [ -z "$stale" ]; then
+            echo "no replaced Gradle cache"
+            exit 0
+          fi
+          while IFS=$'\t' read -r id key; do
+            echo "deleting $key"
+            gh api -X DELETE "repos/$REPO/actions/caches/$id" || echo "::warning::could not delete $key"
+          done <<< "$stale"
 
   dependabot-merge:
     name: Merge Dependabot update
