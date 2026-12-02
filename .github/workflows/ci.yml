@@ -321,10 +321,11 @@ jobs:
   cache-cleanup:
     name: Drop replaced Gradle caches
     # On `main`, once the Gradle jobs have saved: keeps the newest cache of each job and deletes the
-    # older ones, which no run restores again. The group is the key less its last two parts (the
-    # Capacitor release and the Gradle files' hash). Nothing is checked out and nothing is run.
+    # older ones, which no run restores again. The group is the key's OS and job; a key of any other
+    # shape is left alone. A re-run attempt skips it, since its saves can be older than main's head.
+    # Nothing is checked out and nothing is run.
     needs: [checks, capacitor-linux, servers-jvm]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     permissions:
       actions: write # deletes caches
@@ -338,8 +339,8 @@ jobs:
           stale="$(gh api --paginate "repos/$REPO/actions/caches?ref=refs/heads/main&key=gradle-&per_page=100" \
             --jq '.actions_caches[] | [.id, .key, .created_at] | @tsv' |
             jq -rRs 'split("\n") | map(select(length > 0) | split("\t") | {id: .[0], key: .[1], at: .[2],
-              group: (.[1] | split("-") | .[:-2] | join("-"))})
-              | group_by(.group) | map(sort_by(.at) | .[:-1][]) | .[] | "\(.id)\t\(.key)"')"
+              group: ([.[1] | match("^gradle-[^-]+-(checks|servers-jvm|capacitor-[^-]+)-") | .string] | .[0])})
+              | map(select(.group != null)) | group_by(.group) | map(sort_by(.at) | .[:-1][]) | .[] | "\(.id)\t\(.key)"')"
           if [ -z "$stale" ]; then
             echo "no replaced Gradle cache"
             exit 0
