@@ -154,8 +154,6 @@ function errorBody(target, status) {
 function proxy(target, upstream) {
   const origin = new URL(upstream).origin;
   const handle = (req, res) => {
-    // An absolute-form target (`GET http://host/path`) keeps its own host when resolved against
-    // the upstream, which would make this an open proxy, so only a path is forwarded.
     if (!req.url.startsWith('/')) return res.writeHead(400).end();
     const [path, rawQuery = ''] = req.url.split('?');
     const query = Object.fromEntries(new URLSearchParams(rawQuery));

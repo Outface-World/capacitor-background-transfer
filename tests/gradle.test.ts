@@ -212,7 +212,6 @@ describe('gradlew', () => {
       env: { PATH: process.env.PATH },
       stdio: ['ignore', 'pipe', 'ignore'],
     });
-    // With no reader for a second the pipe fills, and the script's writes wait on it.
     await setTimeout(1000);
     let text = '';
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => (text += chunk));

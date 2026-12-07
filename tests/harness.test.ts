@@ -1,13 +1,13 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcessByStdio, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const harness = fileURLToPath(new URL('../test-servers/harness.mjs', import.meta.url));
 
-/** A server on a free port that answers 200 and records the paths it was asked for. */
 async function recorder() {
   const paths: string[] = [];
   const server = http.createServer((req, res) => {
@@ -28,7 +28,6 @@ async function freePort() {
   return port;
 }
 
-/** Sends `target` as the request line's target, unchanged, and resolves to the status code. */
 function get(port: number, target: string) {
   return new Promise<number>((resolve, reject) => {
     http
@@ -43,7 +42,7 @@ function get(port: number, target: string) {
 describe('the harness proxy', () => {
   let upstream: Awaited<ReturnType<typeof recorder>>;
   let elsewhere: Awaited<ReturnType<typeof recorder>>;
-  let child: ChildProcess;
+  let child: ChildProcessByStdio<null, Readable, null>;
   let s3Port: number;
 
   beforeAll(async () => {
@@ -61,7 +60,7 @@ describe('the harness proxy', () => {
       },
       stdio: ['ignore', 'pipe', 'inherit'],
     });
-    await once(child.stdout!, 'data');
+    await once(child.stdout, 'data');
   });
 
   afterAll(() => {
