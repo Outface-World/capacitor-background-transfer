@@ -152,7 +152,9 @@ function errorBody(target, status) {
 }
 
 function proxy(target, upstream) {
+  const origin = new URL(upstream).origin;
   const handle = (req, res) => {
+    if (!req.url.startsWith('/')) return res.writeHead(400).end();
     const [path, rawQuery = ''] = req.url.split('?');
     const query = Object.fromEntries(new URLSearchParams(rawQuery));
     const entry = {
@@ -190,7 +192,7 @@ function proxy(target, upstream) {
       return;
     }
     // A fresh upstream connection each time: a kept-alive one the server has closed would answer 502.
-    const up = http.request(new URL(req.url, upstream), { method: req.method, headers: req.headers, agent: false });
+    const up = http.request(new URL(origin + req.url), { method: req.method, headers: req.headers, agent: false });
     // `Expect: 100-continue`: the server's go-ahead (or its early refusal) reaches the client as it would directly.
     up.on('continue', () => res.writeContinue());
     let cut = false;
