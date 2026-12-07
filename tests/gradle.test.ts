@@ -1,8 +1,10 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Writable } from 'node:stream';
+import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -203,14 +205,18 @@ describe('gradlew', () => {
     expect(error?.message).toMatch(/ENOENT/);
   });
 
-  it('hands on all of the output before it exits, however slowly it is read', { timeout: 30_000 }, () => {
+  it('hands on all of the output before it exits, however slowly it is read', { timeout: 30_000 }, async () => {
     const gradle = 'head -c 2000000 /dev/zero | tr "\\000" x\necho "BUILD FAILED END-MARKER"\nexit 1';
     fs.writeFileSync(path.join(dir, 'gradlew'), `#!/bin/sh\n${gradle}\n`, { mode: 0o755 });
-    const read = path.join(dir, 'read.txt');
-    spawnSync('sh', ['-c', '"$0" "$1" "$2" test | (sleep 1; cat > "$3")', process.execPath, script, dir, read], {
+    const child = spawn(process.execPath, [script, dir, 'test'], {
       env: { PATH: process.env.PATH },
+      stdio: ['ignore', 'pipe', 'ignore'],
     });
-    const text = fs.readFileSync(read, 'utf8');
+    // With no reader for a second the pipe fills, and the script's writes wait on it.
+    await setTimeout(1000);
+    let text = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (text += chunk));
+    await once(child, 'close');
     expect(text).toHaveLength(2_000_024);
     expect(text.endsWith('BUILD FAILED END-MARKER\n')).toBe(true);
   });
