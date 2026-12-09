@@ -1,0 +1,70 @@
+name: CodeQL
+
+# Code scanning for the four languages in the repository. It takes the place of GitHub's default
+# setup, which must stay off: while it is on, GitHub rejects every CodeQL upload from a workflow.
+# What each job analyses and what it leaves out: CONTRIBUTING.md, "The workflows".
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  schedule:
+    - cron: '31 4 * * 1'
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Every job gets a read-only token unless it says otherwise.
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+            runner: ubuntu-latest
+          - language: java-kotlin
+            build-mode: none
+            runner: ubuntu-latest
+          - language: javascript-typescript
+            build-mode: none
+            runner: ubuntu-latest
+          # Swift has no `none` mode. The manual build compiles the plugin package and the core
+          # tests package, as CI's Checks job does; the example app is not built.
+          - language: swift
+            build-mode: manual
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      security-events: write # uploads the analysis to code scanning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      # A failed build fails the job: no fallback to analysing fewer files.
+      - name: Build the plugin package
+        if: matrix.language == 'swift'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: npm run verify:ios
+      # Its sources are symlinks to ios/Sources/BackgroundTransferCore and
+      # ios/Tests/BackgroundTransferCoreTests.
+      - name: Build the core tests package
+        if: matrix.language == 'swift'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+        run: swift build --build-tests --disable-keychain --package-path ios/CoreTests
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}

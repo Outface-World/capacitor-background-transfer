@@ -91,6 +91,17 @@ The publish path restores no caches and runs no install scripts: caching is off 
 every setup action in `release.yml` and `.github/actions/release-checks`, neither has a cache step,
 and dependencies are installed with `npm ci --ignore-scripts`.
 
+Code scanning runs from `.github/workflows/codeql.yml` on every push to `main`, every pull request
+and once a week, with CodeQL's default query suite. GitHub's default setup for code scanning is off
+and stays off: while it is on, GitHub rejects every CodeQL upload from a workflow. One job per
+language uploads under the category `/language:<language>`. The `actions`, `java-kotlin` and
+`javascript-typescript` jobs extract the source without a build (`build-mode: none`) on
+`ubuntu-latest`. Swift has no such mode, so its job builds by hand (`build-mode: manual`) on
+`macos-15` with Xcode 26.3: the plugin package (`npm run verify:ios`) and the core tests package
+(`swift build --build-tests` in `ios/CoreTests`). That covers every Swift file the package ships,
+the Capacitor bridge included, and the core's tests. The example app's Swift is not analysed. A
+failed Swift build fails the job. No CodeQL job is a check the `main` branch ruleset requires.
+
 ## The tests
 
 ```bash
