@@ -20,7 +20,7 @@ final class Bytes {
         return f;
     }
 
-    static final class Recorder implements Progress {
+    static class Recorder implements Progress {
 
         long bytes = -1;
         long total = -2;

@@ -9,6 +9,8 @@ import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 /** One request of an upload in parts, with its body read from the file in place or from memory. */
@@ -20,8 +22,9 @@ final class Http {
     /**
      * A body write that makes no headway this long ends the request (as a dropped connection).
      * Headway is seen per 64 KiB piece, so only links slower than about 1 KiB/s are taken as stalled.
+     * Lowered by the tests.
      */
-    static final long STALL_MILLIS = 60_000;
+    static volatile long stallMillis = 60_000;
     private static final java.util.concurrent.ScheduledExecutorService WATCHDOG =
         java.util.concurrent.Executors.newSingleThreadScheduledExecutor((r) -> {
             Thread t = new Thread(r, "BackgroundTransfer write watchdog");
@@ -32,17 +35,27 @@ final class Http {
 
     private Http() {}
 
-    /** The answer: status, the headers asked for, and up to 64 KiB of body. */
+    /** The answer: status, headers, and up to 64 KiB of body. */
     static final class Answer {
 
         final int status;
         final String etag;
         final String body;
+        private final Map<String, List<String>> headers;
 
-        Answer(int status, String etag, String body) {
+        Answer(int status, Map<String, List<String>> headers, String body) {
             this.status = status;
-            this.etag = etag;
+            this.headers = headers != null ? headers : Collections.emptyMap();
+            this.etag = header("ETag");
             this.body = body;
+        }
+
+        /** The first value of the header {@code name}, whatever its case, or null. */
+        String header(String name) {
+            for (Map.Entry<String, List<String>> h : headers.entrySet()) {
+                if (h.getKey() != null && h.getKey().equalsIgnoreCase(name) && !h.getValue().isEmpty()) return h.getValue().get(0);
+            }
+            return null;
         }
     }
 
@@ -75,6 +88,28 @@ final class Http {
         Sending sending,
         String what
     ) throws TransferException {
+        return send(method, url, headers, contentType, file, offset, length, body, progress, written, sending, what, false);
+    }
+
+    /**
+     * As above. With {@code early5xx}, a 5xx the server sends while the body is still going is
+     * returned as its answer too, not only a 4xx.
+     */
+    static Answer send(
+        String method,
+        String url,
+        Map<String, String> headers,
+        String contentType,
+        File file,
+        long offset,
+        long length,
+        byte[] body,
+        Progress progress,
+        Written written,
+        Sending sending,
+        String what,
+        boolean early5xx
+    ) throws TransferException {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(url).openConnection();
@@ -106,13 +141,15 @@ final class Http {
                 // A write has no timeout of its own: one that makes no headway is ended from outside.
                 final HttpURLConnection conn = c;
                 final long[] lastWrite = { System.currentTimeMillis() };
+                final long stall = stallMillis;
+                final long every = Math.max(10, Math.min(5000, stall / 4));
                 java.util.concurrent.ScheduledFuture<?> watch = WATCHDOG.scheduleWithFixedDelay(
                     () -> {
-                        if (System.currentTimeMillis() - lastWrite[0] > STALL_MILLIS) conn.disconnect();
+                        if (System.currentTimeMillis() - lastWrite[0] > stall) conn.disconnect();
                     },
-                    5,
-                    5,
-                    java.util.concurrent.TimeUnit.SECONDS
+                    every,
+                    every,
+                    java.util.concurrent.TimeUnit.MILLISECONDS
                 );
                 Written seen = (w) -> {
                     lastWrite[0] = System.currentTimeMillis();
@@ -127,7 +164,7 @@ final class Http {
                 } catch (IOException e) {
                     // A server that refuses a request (an expired URL, a bad signature) may answer
                     // before the body is in and close the connection: read that answer if it came.
-                    Answer early = earlyAnswer(c);
+                    Answer early = earlyAnswer(c, early5xx);
                     if (early != null) return early;
                     throw e;
                 } finally {
@@ -135,7 +172,7 @@ final class Http {
                 }
             }
             int status = c.getResponseCode();
-            return new Answer(status, c.getHeaderField("ETag"), readBody(c, status));
+            return new Answer(status, c.getHeaderFields(), readBody(c, status));
         } catch (IOException e) {
             throw new TransferException(TransferException.Reason.NETWORK, what + ": " + e, 0, e);
         } finally {
@@ -181,18 +218,18 @@ final class Http {
         }
     }
 
-    /** A refusal (4xx) the server sent while the body was still going, or null. */
-    private static Answer earlyAnswer(HttpURLConnection c) {
+    /** A refusal (4xx, and 5xx with {@code with5xx}) the server sent while the body was still going, or null. */
+    private static Answer earlyAnswer(HttpURLConnection c, boolean with5xx) {
         try {
             int status = c.getResponseCode();
-            if (status < 400 || status >= 500) return null;
+            if (status < 400 || status >= (with5xx ? 600 : 500)) return null;
             String body;
             try {
                 body = readBody(c, status);
             } catch (IOException e) {
                 body = "";
             }
-            return new Answer(status, null, body);
+            return new Answer(status, c.getHeaderFields(), body);
         } catch (IOException | RuntimeException e) {
             return null;
         }

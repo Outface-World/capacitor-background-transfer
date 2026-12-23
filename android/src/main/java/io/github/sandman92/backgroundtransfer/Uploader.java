@@ -2,39 +2,34 @@ package io.github.sandman92.backgroundtransfer;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * Sends a file to a resumable upload session that the app has already
  * started (Firebase Storage's {@code X-Goog-Upload-*} protocol): asks the
- * server how many bytes it holds, sends the rest in {@link #CHUNK} pieces read
- * from the file in place, and finalizes with the last one. Memory is one chunk
- * buffer whatever the file's size. No {@code Authorization} header is sent
- * unless the caller passes one in {@code headers}.
+ * server how many bytes it holds, then sends every remaining byte in one
+ * {@code upload, finalize} request, streamed from the file in place. An
+ * attempt cut off part-way asks again and carries on from what the server
+ * kept. No {@code Authorization} header is sent unless the caller passes one
+ * in {@code headers}.
  *
  * Plain Java (no Android types), so it runs under JUnit against a local
  * server.
  */
 public final class Uploader implements UploadAdapter {
 
-    /** A multiple of 256 KiB, as the protocol requires for every chunk but the last. */
-    public static final int CHUNK = 4 * 1024 * 1024;
-
-    private final int chunk;
     private final int retries;
     private final long backoffMillis;
 
     public Uploader() {
-        this(CHUNK, 3, 2000);
+        this(3, 2000);
     }
 
-    /** For tests: a smaller chunk and quicker retries. */
-    public Uploader(int chunk, int retries, long backoffMillis) {
-        this.chunk = chunk;
+    /** {@code retries} after a dropped connection, the first wait {@code backoffMillis}, doubling. */
+    public Uploader(int retries, long backoffMillis) {
         this.retries = retries;
         this.backoffMillis = backoffMillis;
     }
@@ -51,27 +46,6 @@ public final class Uploader implements UploadAdapter {
         }
     }
 
-    /** One chunk: where it starts, how long it is, and whether it finalizes. */
-    public static final class Chunk {
-
-        public final long offset;
-        public final int length;
-        public final boolean last;
-
-        Chunk(long offset, int length, boolean last) {
-            this.offset = offset;
-            this.length = length;
-            this.last = last;
-        }
-    }
-
-    /** The next chunk to send from {@code offset} of a {@code total}-byte file. */
-    public static Chunk nextChunk(long offset, long total, int chunk) {
-        if (offset < 0 || offset > total) throw new IllegalArgumentException("offset " + offset + " outside 0.." + total);
-        int length = (int) Math.min(chunk, total - offset);
-        return new Chunk(offset, length, offset + length >= total);
-    }
-
     /**
      * Uploads {@code file} to {@code url}. Returns the file's size once the
      * server has finalized it. Network errors are retried {@code retries}
@@ -83,16 +57,7 @@ public final class Uploader implements UploadAdapter {
     }
 
     public long run(String url, File file, Map<String, String> headers, Progress progress) throws TransferException {
-        int attempt = 0;
-        while (true) {
-            try {
-                return attempt(url, file, headers, progress);
-            } catch (TransferException e) {
-                if (!TransferException.Reason.NETWORK.equals(e.reason) || attempt >= retries) throw e;
-                attempt++;
-                Pause.sleep(backoffMillis << (attempt - 1), progress);
-            }
-        }
+        return UploadAdapters.withRetries(retries, backoffMillis, progress, () -> attempt(url, file, headers, progress));
     }
 
     private long attempt(String url, File file, Map<String, String> headers, Progress progress) throws TransferException {
@@ -113,43 +78,55 @@ public final class Uploader implements UploadAdapter {
                 "the session was already closed at " + status.received + " of " + total + " bytes"
             );
         }
-        long offset = status.received;
-        progress.onBytes(offset, total);
-        byte[] buffer = new byte[(int) Math.min(chunk, Math.max(total - offset, 0))];
-        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
-            do {
-                Pause.check(progress);
-                Chunk next = nextChunk(offset, total, chunk);
-                try {
-                    in.seek(next.offset);
-                    in.readFully(buffer, 0, next.length);
-                } catch (IOException e) {
-                    throw new TransferException(
-                        file.isFile() ? TransferException.Reason.UNKNOWN : TransferException.Reason.FILE_MISSING,
-                        "reading the file: " + e.getMessage(),
-                        0,
-                        e
-                    );
-                }
-                Status after = send(url, headers, buffer, next);
-                if (next.last) {
-                    if (!after.isFinal && after.received >= 0) {
-                        throw new TransferException(
-                            TransferException.Reason.SIZE_MISMATCH,
-                            "finalize left the session active at " + after.received
-                        );
-                    }
-                    offset = total;
-                } else {
-                    // The server says what it kept; carry on from there.
-                    offset = after.received >= 0 ? after.received : next.offset + next.length;
-                }
-                progress.onBytes(offset, total);
-            } while (offset < total);
-        } catch (IOException e) {
-            throw new TransferException(TransferException.Reason.FILE_MISSING, "opening the file: " + e.getMessage(), 0, e);
+        final long offset = status.received;
+        progress.onBytes(UploadAdapters.pending(offset, total), total);
+        Pause.check(progress);
+        Http.Answer a = Http.send(
+            "POST",
+            url,
+            uploadHeaders(headers, offset),
+            "application/octet-stream",
+            file,
+            offset,
+            total - offset,
+            null,
+            progress,
+            (w) -> progress.onBytes(UploadAdapters.pending(offset + w, total), total),
+            null,
+            "upload, finalize at " + offset,
+            true
+        );
+        if (a.status != 200) throw TransferException.forStatus(a.status, "finalize");
+        Status after = statusOf(a.header("X-Goog-Upload-Size-Received"), a.header("X-Goog-Upload-Status"));
+        if (!after.isFinal) {
+            throw new TransferException(
+                TransferException.Reason.SIZE_MISMATCH,
+                "finalize left the session open at " + after.received + " of " + total + " bytes",
+                200,
+                null
+            );
         }
+        progress.onBytes(total, total);
         return total;
+    }
+
+    /** The caller's headers with the command's own; the caller's never replace those. */
+    static Map<String, String> uploadHeaders(Map<String, String> headers, long offset) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (headers != null) {
+            for (Map.Entry<String, String> h : headers.entrySet()) {
+                String k = h.getKey();
+                if (
+                    k.equalsIgnoreCase("X-Goog-Upload-Command") ||
+                    k.equalsIgnoreCase("X-Goog-Upload-Offset") ||
+                    k.equalsIgnoreCase("Content-Type")
+                ) continue;
+                out.put(k, h.getValue());
+            }
+        }
+        out.put("X-Goog-Upload-Command", "upload, finalize");
+        out.put("X-Goog-Upload-Offset", String.valueOf(offset));
+        return out;
     }
 
     /** Asks the session how many bytes it holds. */
@@ -162,7 +139,7 @@ public final class Uploader implements UploadAdapter {
             c.getOutputStream().close();
             int code = c.getResponseCode();
             if (code != 200) throw TransferException.forStatus(code, "query");
-            Status s = statusOf(c);
+            Status s = statusOf(c.getHeaderField("X-Goog-Upload-Size-Received"), c.getHeaderField("X-Goog-Upload-Status"));
             if (s.received < 0) throw new TransferException(
                 TransferException.Reason.UNKNOWN,
                 "query answered without X-Goog-Upload-Size-Received"
@@ -175,29 +152,7 @@ public final class Uploader implements UploadAdapter {
         }
     }
 
-    private static Status send(String url, Map<String, String> headers, byte[] buffer, Chunk chunk) throws TransferException {
-        HttpURLConnection c = null;
-        try {
-            c = open(url, headers);
-            c.setRequestProperty("X-Goog-Upload-Command", chunk.last ? "upload, finalize" : "upload");
-            c.setRequestProperty("X-Goog-Upload-Offset", String.valueOf(chunk.offset));
-            c.setRequestProperty("Content-Type", "application/octet-stream");
-            c.setFixedLengthStreamingMode(chunk.length);
-            try (OutputStream out = c.getOutputStream()) {
-                out.write(buffer, 0, chunk.length);
-            }
-            int code = c.getResponseCode();
-            if (code != 200) throw TransferException.forStatus(code, chunk.last ? "finalize" : "upload");
-            return statusOf(c);
-        } catch (IOException e) {
-            throw new TransferException(TransferException.Reason.NETWORK, "upload at " + chunk.offset + ": " + e, 0, e);
-        } finally {
-            if (c != null) c.disconnect();
-        }
-    }
-
-    private static Status statusOf(HttpURLConnection c) {
-        String received = c.getHeaderField("X-Goog-Upload-Size-Received");
+    private static Status statusOf(String received, String status) {
         long n = -1;
         if (received != null) {
             try {
@@ -206,7 +161,7 @@ public final class Uploader implements UploadAdapter {
                 n = -1;
             }
         }
-        return new Status(n, "final".equalsIgnoreCase(c.getHeaderField("X-Goog-Upload-Status")));
+        return new Status(n, status != null && "final".equalsIgnoreCase(status.trim()));
     }
 
     static HttpURLConnection open(String url, Map<String, String> headers) throws IOException {

@@ -41,7 +41,7 @@ public final class UploadAdapters {
     /** The adapter for a known protocol; throws for an unknown one (a record from a later version). */
     public static UploadAdapter forProtocol(String name, int retries, long backoffMillis) throws TransferException {
         String protocol = resolve(name);
-        if (FIREBASE_RESUMABLE.equals(protocol)) return new Uploader(Uploader.CHUNK, retries, backoffMillis);
+        if (FIREBASE_RESUMABLE.equals(protocol)) return new Uploader(retries, backoffMillis);
         if (PUT.equals(protocol)) return new PutUploader(retries, backoffMillis);
         if (S3_MULTIPART.equals(protocol)) return new S3MultipartUploader(retries, backoffMillis);
         if (AZURE_BLOCKS.equals(protocol)) return new AzureBlockUploader(retries, backoffMillis);
