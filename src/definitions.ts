@@ -222,7 +222,10 @@ export interface TransferRecord {
   protocol?: UploadProtocol;
   /**
    * Bytes the server holds (upload) or that have landed in `.part`
-   * (download). For `s3-multipart` and `azure-blocks`, the parts or blocks
+   * (download). For `firebase-resumable` on Android, what the session held
+   * when the request started plus the bytes sent in it (so it goes back to
+   * the session's offset when a request cut off part-way is sent again). For
+   * `s3-multipart` and `azure-blocks`, the parts or blocks
    * stored plus the bytes of the one being sent (so it goes back to the
    * stored parts' end when a part cut off part-way is sent again); for `put`,
    * the bytes sent so far in this attempt. Below `total` until the server has

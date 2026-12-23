@@ -107,7 +107,7 @@ failed Swift build fails the job. No CodeQL job is a check the `main` branch rul
 ```bash
 npm run build           # TypeScript, the API section of README.md, rollup bundles
 npm test                # Vitest: option checks, the web implementation
-npm run test:android    # JUnit: chunking, offsets, Range, retries, the queue (JDK 21, Android SDK)
+npm run test:android    # JUnit: offsets, cut and stalled requests, Range, retries, the queue (JDK 21, Android SDK)
 npm run test:ios        # XCTest on macOS: remainder copies, part files, upload outcomes
 npm run verify          # all of the above
 npm run test:servers    # MinIO and Azurite in Docker; the JUnit and XCTest suites against them
@@ -201,8 +201,11 @@ commit, and checks the stored objects and what the app reports.
 
 `test:ios` runs `ios/CoreTests`, a package of its own whose sources are symlinks to
 `ios/Sources/BackgroundTransferCore` and `ios/Tests/BackgroundTransferCoreTests`, because
-Capacitor's Swift package only ships iOS binaries. The Android tests run the uploader and
-downloader against a local MockWebServer. The upload protocols' tests against real servers are described under
+Capacitor's Swift package only ships iOS binaries. The Android tests run the downloader and the
+queue against a local MockWebServer, and the `firebase-resumable` uploader against
+`ResumableServer`, a test server that reads each request body as it arrives, so a test can cut,
+stall, slow down or answer one request part-way. The unit tests run with a 128 MiB heap, so the
+test that sends a file three times that size shows the body is streamed. The upload protocols' tests against real servers are described under
 [Local storage servers](#local-storage-servers).
 
 Things only a real device can show: locking an iPhone mid-transfer, Low Power Mode, an Android

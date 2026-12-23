@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1 (unreleased)
+
+- Android: a `firebase-resumable` upload sends everything the session lacks in one streamed
+  `upload, finalize` request, as iOS does, in place of one request per 4 MiB chunk (#51). A
+  request cut off part-way carries on from what the session kept. A `cancel()` or a system stop
+  takes effect during the request, `progress` moves every 64 KiB (still at most four events a
+  second), and a request body that makes no headway for 60 seconds ends as a dropped connection,
+  as in the other protocols. A finalize answered without the session final is `size-mismatch`.
+  The JavaScript API is unchanged.
+
 ## 0.2.0 (2026-11-25)
 
 - Capacitor 8, alongside Capacitor 7 (#31). `Package.swift` takes `capacitor-swift-pm` 7.x and 8.x,
