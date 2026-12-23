@@ -8,9 +8,9 @@
   takes effect during the request, `progress` moves every 64 KiB (still at most four events a
   second), and a request body that makes no headway for 60 seconds ends as a dropped connection,
   as in the other protocols. A finalize answered without the session final is `size-mismatch`.
-  The Firebase Storage emulator refuses a request body over 130 MB, so on Android it no longer
-  takes a file with more than that still to send (`session-refused`, HTTP 413). The JavaScript
-  API is unchanged.
+  The Firebase Storage emulator (firebase-tools 15.30) refuses a request body over 130 MB, so on
+  Android it no longer takes a file with more than that still to send (`session-refused`, HTTP
+  413). The JavaScript API is unchanged.
 
 ## 0.2.0 (2026-11-25)
 

@@ -491,8 +491,8 @@ create the upload on the server and hand the plugin URLs that carry their
 own authorisation (a session URL, presigned URLs, a SAS URL).
 
 - `firebase-resumable`: a Firebase Storage resumable upload (the
-  `X-Goog-Upload-*` protocol: `POST` with `X-Goog-Upload-Command` `query`,
-  `upload` and `upload, finalize`). `url` is the session URL.
+  `X-Goog-Upload-*` protocol: `POST` with `X-Goog-Upload-Command` `query`
+  and `upload, finalize`). `url` is the session URL.
 - `put`: the whole file in one `PUT` to `url`, e.g. an S3 presigned `PUT`
   URL or an Azure blob SAS URL (pass `x-ms-blob-type: BlockBlob` in
   `headers` for Azure). An interrupted upload starts again from the first
