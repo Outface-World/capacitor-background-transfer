@@ -27,7 +27,9 @@ Some details:
   the rest in one `upload, finalize` request, streamed from the file. If that request is cut
   off (the network goes, the process is killed), the next try asks again and sends from what the
   session kept, which can be any amount of the cut request, none included (the Firebase Storage
-  emulator keeps none). On Android, a request body that makes no headway for 60 seconds, for any
+  emulator keeps none). The Firebase Storage emulator refuses a request body over 130 MB
+  (HTTP 413, reported `session-refused`), so on Android it takes a file only while 130 MB or less
+  of it is still to send; Firebase Storage itself has no such limit. On Android, a request body that makes no headway for 60 seconds, for any
   protocol, is ended and treated as a dropped connection. A `cancel()` or a system stop ends a
   request within about a second on a link of 1 Mbit/s or faster, and within that 60 seconds on
   a slower or stalled one.
