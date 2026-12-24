@@ -7,7 +7,7 @@ public interface Progress {
 
     /**
      * Non-null stops the transfer with that reason. Checked between the pieces a request body is
-     * written in, between reads, and from another thread while a request body goes.
+     * written in, between reads, and from another thread while a body read from the file goes.
      */
     String stopReason();
 

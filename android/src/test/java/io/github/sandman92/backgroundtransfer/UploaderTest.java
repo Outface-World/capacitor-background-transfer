@@ -393,6 +393,47 @@ public class UploaderTest {
         aStopOnceTheBodyIsWritten(TransferException.Reason.STOPPED_BY_SYSTEM);
     }
 
+    @Test
+    public void aStopWhileTheLastPieceIsReportedEndsAsTheAnswerSays() throws Exception {
+        int size = MIB;
+        File f = Bytes.write(tmp.getRoot(), "v.mp4", Bytes.pattern(size));
+        // The report of the last piece takes 300 ms (a slow save), with a stop asked at its start.
+        Bytes.Recorder p = new Bytes.Recorder() {
+            @Override
+            public void onBytes(long bytes, long total) {
+                super.onBytes(bytes, total);
+                if (bytes == size - 1 && stop == null) {
+                    stop = TransferException.Reason.CANCELLED;
+                    try {
+                        Thread.sleep(300);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
+        };
+        assertEquals(size, uploader().run(server.url(), f, null, p));
+        assertEquals(TransferException.Reason.CANCELLED, p.stop);
+        assertTrue(server.finalized);
+        assertEquals("the query and the one request: " + server.log, 2, server.log.size());
+    }
+
+    @Test
+    public void aStopBeforeTheRequestSendsNoBody() throws Exception {
+        for (String reason : Arrays.asList(TransferException.Reason.CANCELLED, TransferException.Reason.STOPPED_BY_SYSTEM)) {
+            server.close();
+            server = new ResumableServer(true);
+            File f = Bytes.write(tmp.getRoot(), "v.mp4", Bytes.pattern(MIB));
+            Bytes.Recorder p = new Bytes.Recorder();
+            // Asked by the report the query's answer makes.
+            p.stopAt = 0;
+            p.stopWith = reason;
+            expect(reason, () -> uploader().run(server.url(), f, null, p));
+            assertEquals(reason, Collections.singletonList("query null 0 auth=false"), server.log);
+            assertEquals(reason, 0, server.read);
+        }
+    }
+
     // ---- Memory ----
 
     @Test

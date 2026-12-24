@@ -71,8 +71,9 @@ final class Http {
 
     /**
      * Sends {@code method url} with {@code length} bytes of {@code file} from {@code offset} (or
-     * {@code body} when it isn't null). A stop {@code progress} asks for ends the body with its own
-     * reason. An I/O error is {@code network}, with {@code what} in the message.
+     * {@code body} when it isn't null). A stop {@code progress} asks for while a file range has more
+     * than its last piece to write ends the body with its own reason; an in-memory body, and the last
+     * piece, go on to the answer. An I/O error is {@code network}, with {@code what} in the message.
      */
     static Answer send(
         String method,
@@ -138,7 +139,7 @@ final class Http {
             c.connect();
             if (sending != null) sending.now();
             if (sendsBody) {
-                Watch watch = new Watch(c, progress, stallMillis);
+                Watch watch = new Watch(c, body == null && length > 0 ? progress : null, stallMillis);
                 java.util.concurrent.ScheduledFuture<?> task = WATCHDOG.scheduleWithFixedDelay(
                     watch,
                     watch.every,
@@ -153,22 +154,23 @@ final class Http {
                     if (body != null) {
                         out.write(body);
                     } else {
-                        writeRange(file, offset, length, out, progress, seen);
+                        writeRange(file, offset, length, out, progress, seen, watch::lastPiece);
                     }
                 } catch (IOException e) {
-                    String stop = watch.end();
-                    if (stop != null) throw new TransferException(stop, "stopped: " + stop);
-                    // A server that refuses a request (an expired URL, a bad signature) may answer
-                    // before the body is in and close the connection: read that answer if it came.
-                    Answer early = earlyAnswer(c, early5xx);
-                    if (early != null) return early;
-                    throw e;
+                    String closed = watch.end();
+                    if (closed == null) {
+                        // A server that refuses a request (an expired URL, a bad signature) may answer
+                        // before the body is in and close the connection: read that answer if it came.
+                        Answer early = earlyAnswer(c, early5xx);
+                        if (early != null) return early;
+                    }
+                    ended(closed, e);
                 } finally {
                     watch.end();
                     task.cancel(false);
                 }
-                String stop = watch.end();
-                if (stop != null) throw new TransferException(stop, "stopped: " + stop);
+                // The JDK's client can return from a write the watch cut short without an error.
+                ended(watch.end(), null);
             }
             int status = c.getResponseCode();
             return new Answer(status, c.getHeaderFields(), readBody(c, status));
@@ -182,18 +184,23 @@ final class Http {
     /**
      * Ends a request body from outside, by closing the connection: a write has no timeout of its
      * own, and one blocked on a full send buffer can wait seconds on a slow link. It ends the body
-     * when a stop is asked for, or when no piece has gone for the stall limit.
+     * when no piece has gone for the stall limit, or when a stop is asked for before the last piece
+     * of a file range. A commit body (in memory, sent once {@code committing} is saved) and a whole
+     * body may still land, so closing then would report a stop for a request that took effect.
      */
     private static final class Watch implements Runnable {
 
+        /** What {@link #end} returns once it closed the connection for a stall. */
+        static final String STALLED = "stalled";
         /** How often a stop is looked for while the body goes. */
         private static final long STOP_EVERY_MILLIS = 100;
         private final HttpURLConnection conn;
-        private final Progress progress;
+        /** Asked for a stop until the last piece; null when a stop must not close the connection. */
+        private Progress progress;
         private final long stall;
         final long every;
         volatile long lastWrite = System.currentTimeMillis();
-        private String stopped;
+        private String closedFor;
         private boolean over;
 
         Watch(HttpURLConnection conn, Progress progress, long stall) {
@@ -208,21 +215,44 @@ final class Http {
         public synchronized void run() {
             if (over) return;
             String reason = progress != null ? progress.stopReason() : null;
-            if (reason != null) stopped = reason;
+            if (reason != null) closedFor = reason;
             else if (System.currentTimeMillis() - lastWrite <= stall) return;
+            else closedFor = STALLED;
             over = true;
             conn.disconnect();
         }
 
-        /** Ends the watch, so it closes nothing from here on; returns the stop it closed the connection for, or null. */
+        /** From the last piece on, a stop no longer closes the connection; a stall still does. */
+        synchronized void lastPiece() {
+            progress = null;
+        }
+
+        /**
+         * Ends the watch, so it closes nothing from here on. Returns why it closed the connection (the
+         * stop's reason, or {@link #STALLED}), or null if it didn't.
+         */
         synchronized String end() {
             over = true;
-            return stopped;
+            return closedFor;
         }
     }
 
-    private static void writeRange(File file, long offset, long length, OutputStream out, Progress progress, Written written)
-        throws IOException, TransferException {
+    /** Throws for a body the watch closed ({@code closed} from {@link Watch#end}), else {@code e} if there is one. */
+    private static void ended(String closed, IOException e) throws IOException, TransferException {
+        if (Watch.STALLED.equals(closed)) throw new IOException("the body made no headway for " + stallMillis + " ms", e);
+        if (closed != null) throw new TransferException(closed, "stopped: " + closed);
+        if (e != null) throw e;
+    }
+
+    private static void writeRange(
+        File file,
+        long offset,
+        long length,
+        OutputStream out,
+        Progress progress,
+        Written written,
+        Runnable lastPiece
+    ) throws IOException, TransferException {
         byte[] buffer = new byte[(int) Math.min(PIECE, Math.max(length, 1))];
         RandomAccessFile in;
         try {
@@ -246,6 +276,7 @@ final class Http {
                         e
                     );
                 }
+                if (sent + n == length) lastPiece.run();
                 out.write(buffer, 0, n);
                 sent += n;
                 if (written != null) written.bytes(sent);
