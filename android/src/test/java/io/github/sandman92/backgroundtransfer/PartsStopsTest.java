@@ -150,7 +150,7 @@ public class PartsStopsTest {
         }
     }
 
-    // ---- A commit body (S9 to S12) ----
+    // ---- A commit body: the S3 completion or the Azure block list ----
 
     @Test
     public void anInMemoryBodyHeldBackGoesOnThroughAStop() throws Exception {
@@ -268,7 +268,7 @@ public class PartsStopsTest {
         assertEquals("nothing sent again: " + server.log, 1, server.log.size());
     }
 
-    // ---- A request with no body (S15) ----
+    // ---- A request with no body ----
 
     @Test
     public void aStopWhileTheBlockListIsAwaitedIsReportedOnceItIsAnswered() throws Exception {
@@ -292,7 +292,7 @@ public class PartsStopsTest {
         }
     }
 
-    // ---- A part, block or whole-file body (S2 to S4) ----
+    // ---- A part, block or whole-file body ----
 
     @Test
     public void aStopDuringAPartBlockOrPutEndsItWithinTwoSeconds() throws Exception {
