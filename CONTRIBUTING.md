@@ -204,7 +204,8 @@ commit, and checks the stored objects and what the app reports.
 Capacitor's Swift package only ships iOS binaries. The Android tests run the downloader and the
 queue against a local MockWebServer, and the `firebase-resumable` uploader against
 `ResumableServer`, a test server that reads each request body as it arrives, so a test can cut,
-stall, slow down or answer one request part-way. The unit tests run with a 128 MiB heap, so the
+stall, slow down or answer one request part-way. `PartsServer` does the same for the parts, blocks,
+`put` bodies and commits of the other protocols, so a test can stop one while it is held back. The unit tests run with a 128 MiB heap, so the
 test that sends a file three times that size shows the body is streamed. The upload protocols' tests against real servers are described under
 [Local storage servers](#local-storage-servers).
 
