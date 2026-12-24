@@ -36,9 +36,10 @@ Some details:
 - **Android, a request body.** For every protocol, a body that makes no headway for 60 seconds
   is ended and treated as a dropped connection. A `cancel()` or a system stop while the body goes
   (for `firebase-resumable`, until its answer is in) closes the connection within a quarter of a
-  second on any link, writes nothing more, and is reported with its own reason. A commit of the
-  other protocols, once its body is written, waits for its answer. Bytes already handed to the device's network buffers still go out: on the Android
-  emulator at 1 Mbit/s, about 0.5 MB was queued in its TCP send buffer at the stop.
+  second on any link, writes nothing more, and is reported with its own reason. A request of the
+  other protocols, once its body is written, waits for its answer. Bytes already handed to the
+  device's network buffers still go out: on the Android emulator at 1 Mbit/s, about 0.5 MB was
+  queued in its TCP send buffer at the stop.
 - **Order.** On Android the queue runs in the order transfers were started. On iOS every
   transfer is handed to the system at once (one connection per host keeps them one at a time),
   and the system picks the order. Each part-way iOS upload has its remainder copy made when it
