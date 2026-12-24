@@ -71,8 +71,8 @@ final class Http {
 
     /**
      * Sends {@code method url} with {@code length} bytes of {@code file} from {@code offset} (or
-     * {@code body} when it isn't null), checking {@code progress} for a stop between pieces. An I/O
-     * error is {@code network}, with {@code what} in the message.
+     * {@code body} when it isn't null). A stop {@code progress} asks for ends the body with its own
+     * reason. An I/O error is {@code network}, with {@code what} in the message.
      */
     static Answer send(
         String method,
@@ -138,21 +138,15 @@ final class Http {
             c.connect();
             if (sending != null) sending.now();
             if (sendsBody) {
-                // A write has no timeout of its own: one that makes no headway is ended from outside.
-                final HttpURLConnection conn = c;
-                final long[] lastWrite = { System.currentTimeMillis() };
-                final long stall = stallMillis;
-                final long every = Math.max(10, Math.min(5000, stall / 4));
-                java.util.concurrent.ScheduledFuture<?> watch = WATCHDOG.scheduleWithFixedDelay(
-                    () -> {
-                        if (System.currentTimeMillis() - lastWrite[0] > stall) conn.disconnect();
-                    },
-                    every,
-                    every,
+                Watch watch = new Watch(c, progress, stallMillis);
+                java.util.concurrent.ScheduledFuture<?> task = WATCHDOG.scheduleWithFixedDelay(
+                    watch,
+                    watch.every,
+                    watch.every,
                     java.util.concurrent.TimeUnit.MILLISECONDS
                 );
                 Written seen = (w) -> {
-                    lastWrite[0] = System.currentTimeMillis();
+                    watch.lastWrite = System.currentTimeMillis();
                     if (written != null) written.bytes(w);
                 };
                 try (OutputStream out = c.getOutputStream()) {
@@ -162,14 +156,19 @@ final class Http {
                         writeRange(file, offset, length, out, progress, seen);
                     }
                 } catch (IOException e) {
+                    String stop = watch.end();
+                    if (stop != null) throw new TransferException(stop, "stopped: " + stop);
                     // A server that refuses a request (an expired URL, a bad signature) may answer
                     // before the body is in and close the connection: read that answer if it came.
                     Answer early = earlyAnswer(c, early5xx);
                     if (early != null) return early;
                     throw e;
                 } finally {
-                    watch.cancel(false);
+                    watch.end();
+                    task.cancel(false);
                 }
+                String stop = watch.end();
+                if (stop != null) throw new TransferException(stop, "stopped: " + stop);
             }
             int status = c.getResponseCode();
             return new Answer(status, c.getHeaderFields(), readBody(c, status));
@@ -177,6 +176,48 @@ final class Http {
             throw new TransferException(TransferException.Reason.NETWORK, what + ": " + e, 0, e);
         } finally {
             if (c != null) c.disconnect();
+        }
+    }
+
+    /**
+     * Ends a request body from outside, by closing the connection: a write has no timeout of its
+     * own, and one blocked on a full send buffer can wait seconds on a slow link. It ends the body
+     * when a stop is asked for, or when no piece has gone for the stall limit.
+     */
+    private static final class Watch implements Runnable {
+
+        /** How often a stop is looked for while the body goes. */
+        private static final long STOP_EVERY_MILLIS = 100;
+        private final HttpURLConnection conn;
+        private final Progress progress;
+        private final long stall;
+        final long every;
+        volatile long lastWrite = System.currentTimeMillis();
+        private String stopped;
+        private boolean over;
+
+        Watch(HttpURLConnection conn, Progress progress, long stall) {
+            this.conn = conn;
+            this.progress = progress;
+            this.stall = stall;
+            long check = Math.max(10, Math.min(5000, stall / 4));
+            this.every = progress != null ? Math.min(check, STOP_EVERY_MILLIS) : check;
+        }
+
+        @Override
+        public synchronized void run() {
+            if (over) return;
+            String reason = progress != null ? progress.stopReason() : null;
+            if (reason != null) stopped = reason;
+            else if (System.currentTimeMillis() - lastWrite <= stall) return;
+            over = true;
+            conn.disconnect();
+        }
+
+        /** Ends the watch, so it closes nothing from here on; returns the stop it closed the connection for, or null. */
+        synchronized String end() {
+            over = true;
+            return stopped;
         }
     }
 
