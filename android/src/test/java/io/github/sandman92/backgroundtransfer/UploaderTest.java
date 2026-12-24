@@ -366,6 +366,47 @@ public class UploaderTest {
         assertTrue("the body ended part-way: " + server.read, server.read < data.length);
     }
 
+    /** Uploads 1 MiB read at 1 Mbit/s, stopped with {@code reason} the moment the last byte is written. */
+    private void aStopOnceTheBodyIsWritten(String reason) throws Exception {
+        int size = MIB;
+        File f = Bytes.write(tmp.getRoot(), "v.mp4", Bytes.pattern(size));
+        server.bytesPerSecond = 128 * 1024;
+        Bytes.Recorder p = new Bytes.Recorder();
+        p.stopAt = size - 1;
+        p.stopWith = reason;
+        long[] stoppedAt = { 0, 0 }; // when, and the body bytes the server had read then
+        Progress timed = new Progress() {
+            @Override
+            public void onBytes(long bytes, long total) {
+                p.onBytes(bytes, total);
+                if (p.stop != null && stoppedAt[0] == 0) {
+                    stoppedAt[0] = System.currentTimeMillis();
+                    stoppedAt[1] = server.read;
+                }
+            }
+
+            @Override
+            public String stopReason() {
+                return p.stopReason();
+            }
+        };
+        expect(reason, () -> uploader().run(server.url(), f, null, timed));
+        long took = System.currentTimeMillis() - stoppedAt[0];
+        assertTrue("the server still had the body to read at the stop: " + stoppedAt[1], stoppedAt[1] < size);
+        assertTrue("ended " + took + " ms after the stop", took < 2000);
+        assertFalse(server.finalized);
+    }
+
+    @Test
+    public void aCancelAfterTheLastWriteAndBeforeTheAnswerEndsTheRequest() throws Exception {
+        aStopOnceTheBodyIsWritten(TransferException.Reason.CANCELLED);
+    }
+
+    @Test
+    public void aSystemStopAfterTheLastWriteAndBeforeTheAnswerEndsTheRequest() throws Exception {
+        aStopOnceTheBodyIsWritten(TransferException.Reason.STOPPED_BY_SYSTEM);
+    }
+
     // ---- Memory ----
 
     @Test

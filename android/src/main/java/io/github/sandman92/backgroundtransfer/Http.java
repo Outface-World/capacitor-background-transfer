@@ -92,8 +92,9 @@ final class Http {
     }
 
     /**
-     * As above. With {@code early5xx}, a 5xx the server sends while the body is still going is
-     * returned as its answer too, not only a 4xx.
+     * As above. With {@code resumable} (a {@code firebase-resumable} {@code upload, finalize}), a
+     * 5xx the server sends while the body is still going is returned as its answer too, not only a
+     * 4xx, and a stop also ends the wait for the answer once the body is written.
      */
     static Answer send(
         String method,
@@ -108,7 +109,7 @@ final class Http {
         Written written,
         Sending sending,
         String what,
-        boolean early5xx
+        boolean resumable
     ) throws TransferException {
         HttpURLConnection c = null;
         try {
@@ -149,26 +150,40 @@ final class Http {
                     watch.lastWrite = System.currentTimeMillis();
                     if (written != null) written.bytes(w);
                 };
-                try (OutputStream out = c.getOutputStream()) {
-                    if (body != null) {
-                        out.write(body);
-                    } else {
-                        writeRange(file, offset, length, out, progress, seen);
+                try {
+                    try (OutputStream out = c.getOutputStream()) {
+                        if (body != null) {
+                            out.write(body);
+                        } else {
+                            writeRange(file, offset, length, out, progress, seen);
+                        }
+                    } catch (IOException e) {
+                        String stop = watch.end();
+                        if (stop != null) throw new TransferException(stop, "stopped: " + stop);
+                        // A server that refuses a request (an expired URL, a bad signature) may answer
+                        // before the body is in and close the connection: read that answer if it came.
+                        Answer early = earlyAnswer(c, resumable);
+                        if (early != null) return early;
+                        throw e;
                     }
+                    // Only a firebase-resumable request is stopped while its answer is awaited (its last bytes
+                    // can take seconds to leave the send buffer): the next run asks the session what it holds.
+                    // Another protocol's commit, once sent, is settled only by its answer.
+                    if (!resumable) {
+                        String stop = watch.end();
+                        if (stop != null) throw new TransferException(stop, "stopped: " + stop);
+                    }
+                    watch.answering();
+                    int status = c.getResponseCode();
+                    return new Answer(status, c.getHeaderFields(), readBody(c, status));
                 } catch (IOException e) {
                     String stop = watch.end();
                     if (stop != null) throw new TransferException(stop, "stopped: " + stop);
-                    // A server that refuses a request (an expired URL, a bad signature) may answer
-                    // before the body is in and close the connection: read that answer if it came.
-                    Answer early = earlyAnswer(c, early5xx);
-                    if (early != null) return early;
                     throw e;
                 } finally {
                     watch.end();
                     task.cancel(false);
                 }
-                String stop = watch.end();
-                if (stop != null) throw new TransferException(stop, "stopped: " + stop);
             }
             int status = c.getResponseCode();
             return new Answer(status, c.getHeaderFields(), readBody(c, status));
@@ -182,7 +197,8 @@ final class Http {
     /**
      * Ends a request body from outside, by closing the connection: a write has no timeout of its
      * own, and one blocked on a full send buffer can wait seconds on a slow link. It ends the body
-     * when a stop is asked for, or when no piece has gone for the stall limit.
+     * when a stop is asked for, or when no piece has gone for the stall limit, and once the body is
+     * written, on a stop only.
      */
     private static final class Watch implements Runnable {
 
@@ -195,6 +211,7 @@ final class Http {
         volatile long lastWrite = System.currentTimeMillis();
         private String stopped;
         private boolean over;
+        private boolean answering;
 
         Watch(HttpURLConnection conn, Progress progress, long stall) {
             this.conn = conn;
@@ -209,9 +226,14 @@ final class Http {
             if (over) return;
             String reason = progress != null ? progress.stopReason() : null;
             if (reason != null) stopped = reason;
-            else if (System.currentTimeMillis() - lastWrite <= stall) return;
+            else if (answering || System.currentTimeMillis() - lastWrite <= stall) return;
             over = true;
             conn.disconnect();
+        }
+
+        /** The body is written: from here on only a stop closes the connection. */
+        synchronized void answering() {
+            answering = true;
         }
 
         /** Ends the watch, so it closes nothing from here on; returns the stop it closed the connection for, or null. */
