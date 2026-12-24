@@ -29,10 +29,15 @@ Some details:
   session kept, which can be any amount of the cut request, none included (the Firebase Storage
   emulator keeps none). The Firebase Storage emulator (firebase-tools 15.30) refuses a request
   body over 130 MB (HTTP 413, reported `session-refused`), so on Android it takes a file only
-  while 130 MB or less of it is still to send. On Android, a request body that makes no headway for 60 seconds, for any
-  protocol, is ended and treated as a dropped connection. A `cancel()` or a system stop ends a
-  request within about a second on a link of 1 Mbit/s or faster, and within that 60 seconds on
-  a slower or stalled one.
+  while 130 MB or less of it is still to send. A run that ends part-way leaves `bytes` at the
+  offset the session last confirmed. A job run counts as headway only when that offset is past
+  the one the run before ended on, and eight job runs in a row without headway end in
+  `interrupted`.
+- **Android, a request body.** For every protocol, a body that makes no headway for 60 seconds
+  is ended and treated as a dropped connection. A `cancel()` or a system stop closes the
+  connection within a quarter of a second on any link, writes nothing more, and is reported with its own
+  reason. Bytes already handed to the device's network buffers still go out: on the Android
+  emulator at 1 Mbit/s, about 0.5 MB was queued in its TCP send buffer at the stop.
 - **Order.** On Android the queue runs in the order transfers were started. On iOS every
   transfer is handed to the system at once (one connection per host keeps them one at a time),
   and the system picks the order. Each part-way iOS upload has its remainder copy made when it
