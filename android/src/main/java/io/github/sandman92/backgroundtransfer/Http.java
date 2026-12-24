@@ -182,11 +182,8 @@ final class Http {
     }
 
     /**
-     * Ends a request body from outside, by closing the connection: a write has no timeout of its
-     * own, and one blocked on a full send buffer can wait seconds on a slow link. It ends the body
-     * when no piece has gone for the stall limit, or when a stop is asked for before the last piece
-     * of a file range. A commit body (in memory, sent once {@code committing} is saved) and a whole
-     * body may still land, so closing then would report a stop for a request that took effect.
+     * Closes the connection when no piece has gone for the stall limit (a write has no timeout), or
+     * on a stop before a file range's last piece. A commit body and a whole body may still land.
      */
     private static final class Watch implements Runnable {
 
@@ -222,7 +219,7 @@ final class Http {
             conn.disconnect();
         }
 
-        /** From the last piece on, a stop no longer closes the connection; a stall still does. */
+        /** From the last piece on, a stop leaves the connection open; a stall still closes it. */
         synchronized void lastPiece() {
             progress = null;
         }
