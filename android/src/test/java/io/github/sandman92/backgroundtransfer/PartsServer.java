@@ -34,7 +34,7 @@ final class PartsServer implements AutoCloseable {
     volatile long read;
     /** Set once a commit's whole body has arrived. */
     volatile boolean committed;
-    /** Wait this long before reading each body. */
+    /** Wait this long before reading each body, and before answering the block list when {@link #slowOnly} is {@code list}. */
     volatile long holdMillis;
     /** Read each body at most this fast (0: as fast as it comes). */
     volatile long bytesPerSecond;
@@ -122,7 +122,10 @@ final class PartsServer implements AutoCloseable {
             long length = Long.parseLong(headers.getOrDefault("Content-Length", "0"));
             String entry = kind + " " + length;
             log.add(entry);
+            String slow = slowOnly;
+            boolean held = slow == null || slow.equals(kind);
             if (kind.equals("list")) {
+                if (slow != null && held && holdMillis > 0) Thread.sleep(holdMillis);
                 answer(out, 403, "", "");
                 return;
             }
@@ -131,8 +134,6 @@ final class PartsServer implements AutoCloseable {
                 out.flush();
             }
             long stall = length > 0 && stallCount.get() > 0 && stallCount.getAndDecrement() > 0 ? stallAfter : -1;
-            String slow = slowOnly;
-            boolean held = slow == null || slow.equals(kind);
             if (held && holdMillis > 0) Thread.sleep(holdMillis);
             long got = 0;
             long started = System.nanoTime();

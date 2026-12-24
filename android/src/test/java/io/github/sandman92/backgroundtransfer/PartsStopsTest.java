@@ -29,7 +29,7 @@ public class PartsStopsTest {
     private static final int KIB = 1024;
     private static final int MIB = 1024 * KIB;
     private static final String[] STOPS = { TransferException.Reason.CANCELLED, TransferException.Reason.STOPPED_BY_SYSTEM };
-    /** Longer than what the sockets' buffers take in on macOS and Linux (8 MiB passed into them on macOS). */
+    /** Several times the sockets' buffers on macOS and Linux, so the write blocks until the server reads. */
     private static final int BODY = 24 * MIB;
     private PartsServer server;
 
@@ -50,7 +50,7 @@ public class PartsStopsTest {
     }
 
     /** A test's {@link Progress}: a stop set from outside, or once the commit is marked sent. */
-    static final class Stopper implements Progress {
+    static class Stopper implements Progress {
 
         volatile String stop;
         volatile long bytes = -1;
@@ -252,32 +252,105 @@ public class PartsStopsTest {
         assertFalse(server.committed);
     }
 
+    @Test
+    public void aStalledCommitEndsAsADroppedConnectionAndTheNextRunIsSessionClosed() throws Exception {
+        Http.stallMillis = 1000;
+        server.stallCount.set(1);
+        server.stallAfter = MIB;
+        TransferRecord r = s3WithLongCompletion(BODY);
+        UploaderTest.expect(TransferException.Reason.NETWORK, () -> adapter(r, 0).run(r, new Stopper()));
+        assertTrue("the commit may have landed", r.committing);
+        assertFalse(server.committed);
+        UploaderTest.expect(TransferException.Reason.SESSION_CLOSED, () -> adapter(r, 0).run(r, new Stopper()));
+        assertEquals("nothing sent again: " + server.log, 1, server.log.size());
+    }
+
+    // ---- A request with no body (S15) ----
+
+    @Test
+    public void aStopWhileTheBlockListIsAwaitedIsReportedOnceItIsAnswered() throws Exception {
+        for (String reason : STOPS) {
+            newServer();
+            server.slowOnly = "list";
+            server.holdMillis = 500;
+            TransferRecord r = azure(file(2 * MIB), MIB);
+            Stopper p = new Stopper();
+            Object[] out = new Object[1];
+            long started = System.currentTimeMillis();
+            Thread t = start(r, p, out);
+            waitUntil("the block list asked for", () -> !server.log.isEmpty());
+            p.stop = reason;
+            t.join(10_000);
+            long took = System.currentTimeMillis() - started;
+            assertTrue(reason + ": " + out[0], out[0] instanceof TransferException);
+            assertEquals(reason, reason, ((TransferException) out[0]).reason);
+            assertTrue(reason + ": ended " + took + " ms in, before the answer", took >= 500);
+            assertEquals(reason, Arrays.asList("list 0"), server.log);
+        }
+    }
+
     // ---- A part, block or whole-file body (S2 to S4) ----
 
     @Test
-    public void aCancelDuringAPartBlockOrPutEndsItWithinTwoSeconds() throws Exception {
-        for (String protocol : Arrays.asList(UploadAdapters.PUT, UploadAdapters.S3_MULTIPART, UploadAdapters.AZURE_BLOCKS)) {
+    public void aStopDuringAPartBlockOrPutEndsItWithinTwoSeconds() throws Exception {
+        for (String reason : STOPS) {
+            for (String protocol : Arrays.asList(UploadAdapters.PUT, UploadAdapters.S3_MULTIPART, UploadAdapters.AZURE_BLOCKS)) {
+                String what = protocol + ", " + reason;
+                newServer();
+                server.bytesPerSecond = 128 * KIB; // 1 Mbit/s
+                File f = file(8 * MIB);
+                TransferRecord r = UploadAdapters.S3_MULTIPART.equals(protocol)
+                    ? s3(f, 8 * MIB)
+                    : UploadAdapters.AZURE_BLOCKS.equals(protocol)
+                      ? azure(f, 8 * MIB)
+                      : record(protocol, f);
+                Stopper p = new Stopper();
+                Object[] out = new Object[1];
+                Thread t = start(r, p, out);
+                waitUntil("256 KiB read", () -> server.read >= 256 * KIB);
+                long asked = System.currentTimeMillis();
+                p.stop = reason;
+                t.join(10_000);
+                long took = System.currentTimeMillis() - asked;
+                assertTrue(what + ": " + out[0], out[0] instanceof TransferException);
+                assertEquals(what, reason, ((TransferException) out[0]).reason);
+                assertTrue(what + " ended " + took + " ms after the stop", took < 2000);
+                assertTrue(what + ": nothing arrived whole: " + server.whole, server.whole.isEmpty());
+                assertFalse(what, server.committed);
+                if (UploadAdapters.PUT.equals(protocol)) {
+                    server.bytesPerSecond = 0;
+                    assertEquals(what, f.length(), adapter(r, 0).run(r, new Stopper()));
+                    assertEquals(what + ": sent again from the first byte", Arrays.asList("put " + f.length()), server.whole);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void aStopWhileAPutsLastPieceIsReportedEndsAsTheAnswerSays() throws Exception {
+        for (String reason : STOPS) {
             newServer();
-            server.bytesPerSecond = 128 * KIB; // 1 Mbit/s
-            File f = file(8 * MIB);
-            TransferRecord r = UploadAdapters.S3_MULTIPART.equals(protocol)
-                ? s3(f, 8 * MIB)
-                : UploadAdapters.AZURE_BLOCKS.equals(protocol)
-                  ? azure(f, 8 * MIB)
-                  : record(protocol, f);
-            Stopper p = new Stopper();
-            Object[] out = new Object[1];
-            Thread t = start(r, p, out);
-            waitUntil("256 KiB read", () -> server.read >= 256 * KIB);
-            long asked = System.currentTimeMillis();
-            p.stop = TransferException.Reason.CANCELLED;
-            t.join(10_000);
-            long took = System.currentTimeMillis() - asked;
-            assertTrue(protocol + ": " + out[0], out[0] instanceof TransferException);
-            assertEquals(protocol, TransferException.Reason.CANCELLED, ((TransferException) out[0]).reason);
-            assertTrue(protocol + " ended " + took + " ms after the stop", took < 2000);
-            assertTrue(protocol + ": nothing arrived whole: " + server.whole, server.whole.isEmpty());
-            assertFalse(protocol, server.committed);
+            File f = file(256 * KIB);
+            TransferRecord r = record(UploadAdapters.PUT, f);
+            long last = f.length() - 1;
+            // The report after the last piece is written takes 300 ms (a slow save), with a stop asked at its start.
+            Stopper p = new Stopper() {
+                @Override
+                public void onBytes(long bytes, long total) {
+                    super.onBytes(bytes, total);
+                    if (bytes == last && stop == null) {
+                        stop = reason;
+                        try {
+                            Thread.sleep(300);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                }
+            };
+            assertEquals(reason, f.length(), adapter(r, 0).run(r, p));
+            assertEquals("the stop came during the request", reason, p.stop);
+            assertEquals(reason, Arrays.asList("put " + f.length()), server.whole);
         }
     }
 
