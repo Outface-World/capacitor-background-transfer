@@ -69,8 +69,7 @@ public final class Uploader implements UploadAdapter {
     }
 
     /** One query and one request; {@code held} gets the offset the query confirmed and the file's size. */
-    private long attempt(String url, File file, Map<String, String> headers, Progress progress, long[] held)
-        throws TransferException {
+    private long attempt(String url, File file, Map<String, String> headers, Progress progress, long[] held) throws TransferException {
         if (!file.isFile()) throw new TransferException(TransferException.Reason.FILE_MISSING, "no file at " + file);
         long total = file.length();
         Status status = query(url, headers);
