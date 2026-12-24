@@ -57,10 +57,20 @@ public final class Uploader implements UploadAdapter {
     }
 
     public long run(String url, File file, Map<String, String> headers, Progress progress) throws TransferException {
-        return UploadAdapters.withRetries(retries, backoffMillis, progress, () -> attempt(url, file, headers, progress));
+        long[] held = { -1, -1 };
+        try {
+            return UploadAdapters.withRetries(retries, backoffMillis, progress, () -> attempt(url, file, headers, progress, held));
+        } catch (TransferException e) {
+            // A run ends on the offset the session last confirmed, not on what its request wrote:
+            // the Runner measures headway between runs by it.
+            if (held[0] >= 0) progress.onBytes(UploadAdapters.pending(held[0], held[1]), held[1]);
+            throw e;
+        }
     }
 
-    private long attempt(String url, File file, Map<String, String> headers, Progress progress) throws TransferException {
+    /** One query and one request; {@code held} gets the offset the query confirmed and the file's size. */
+    private long attempt(String url, File file, Map<String, String> headers, Progress progress, long[] held)
+        throws TransferException {
         if (!file.isFile()) throw new TransferException(TransferException.Reason.FILE_MISSING, "no file at " + file);
         long total = file.length();
         Status status = query(url, headers);
@@ -79,6 +89,8 @@ public final class Uploader implements UploadAdapter {
             );
         }
         final long offset = status.received;
+        held[0] = offset;
+        held[1] = total;
         progress.onBytes(UploadAdapters.pending(offset, total), total);
         Pause.check(progress);
         Http.Answer a = Http.send(
