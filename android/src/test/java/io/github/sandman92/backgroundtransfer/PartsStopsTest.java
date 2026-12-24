@@ -258,7 +258,10 @@ public class PartsStopsTest {
         server.stallCount.set(1);
         server.stallAfter = MIB;
         TransferRecord r = s3WithLongCompletion(BODY);
+        long start = System.currentTimeMillis();
         UploaderTest.expect(TransferException.Reason.NETWORK, () -> adapter(r, 0).run(r, new Stopper()));
+        long took = System.currentTimeMillis() - start;
+        assertTrue("ended after " + took + " ms", took >= 1000 && took < 10_000);
         assertTrue("the commit may have landed", r.committing);
         assertFalse(server.committed);
         UploaderTest.expect(TransferException.Reason.SESSION_CLOSED, () -> adapter(r, 0).run(r, new Stopper()));

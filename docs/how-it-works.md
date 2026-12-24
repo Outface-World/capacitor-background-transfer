@@ -33,8 +33,9 @@ Some details:
   offset the session last confirmed. A job run counts as headway only when that offset is past
   the one the run before ended on, and eight job runs in a row without headway end in
   `interrupted`.
-- **Android, a request body.** For every protocol, a body that makes no headway for 60 seconds
-  is ended and treated as a dropped connection. A `cancel()` or a system stop while a body read
+- **Android, a request body.** For every protocol, a body read from the file that writes no
+  64 KiB piece for 60 seconds, or a commit body not all written in 60 seconds, is ended and
+  treated as a dropped connection. A `cancel()` or a system stop while a body read
   from the file (the `firebase-resumable` request, a `put`, a part or a block) is being written
   closes the connection within a quarter of a second on any link, writes nothing more, and is
   reported with its own reason. Bytes already handed to the device's network buffers still go

@@ -20,8 +20,8 @@ final class Http {
     static final int PIECE = 64 * 1024;
     private static final int MAX_BODY = 64 * 1024;
     /**
-     * A body write that makes no headway this long ends the request (as a dropped connection).
-     * Headway is seen per 64 KiB piece, so only links slower than about 1 KiB/s are taken as stalled.
+     * A file range with no 64 KiB piece written this long, or an in-memory body not all written this
+     * long, ends the request (as a dropped connection): only links under about 1 KiB/s stall.
      * Lowered by the tests.
      */
     static volatile long stallMillis = 60_000;
@@ -236,7 +236,7 @@ final class Http {
 
     /** Throws for a body the watch closed ({@code closed} from {@link Watch#end}), else {@code e} if there is one. */
     private static void ended(String closed, IOException e) throws IOException, TransferException {
-        if (Watch.STALLED.equals(closed)) throw new IOException("the body made no headway for " + stallMillis + " ms", e);
+        if (Watch.STALLED.equals(closed)) throw new IOException("no write of the body finished in " + stallMillis + " ms", e);
         if (closed != null) throw new TransferException(closed, "stopped: " + closed);
         if (e != null) throw e;
     }

@@ -6,8 +6,8 @@
   `upload, finalize` request, as iOS does, in place of one request per 4 MiB chunk (#51). A
   request cut off part-way carries on from what the session kept. A `cancel()` or a system stop
   takes effect during the request, `progress` moves every 64 KiB (still at most four events a
-  second), and a request body that makes no headway for 60 seconds ends as a dropped connection,
-  as in the other protocols. For every protocol a stop ends a body read from the file part-way
+  second), and a request body that writes no 64 KiB piece for 60 seconds ends as a dropped
+  connection, as in the other protocols. For every protocol a stop ends a body read from the file part-way
   within a quarter of a second, and a commit that has gone and a body's last 64 KiB wait for
   their answer. A finalize answered without the session final is `size-mismatch`.
   The Firebase Storage emulator (firebase-tools 15.30) refuses a request body over 130 MB, so on
