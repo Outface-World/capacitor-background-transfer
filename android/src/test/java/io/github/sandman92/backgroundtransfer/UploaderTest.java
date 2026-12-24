@@ -366,6 +366,33 @@ public class UploaderTest {
         assertTrue("the body ended part-way: " + server.read, server.read < data.length);
     }
 
+    /**
+     * Uploads 1 MiB read at 1 Mbit/s, stopped with {@code reason} the moment the last byte is
+     * written: the body is in the send buffer by then, so the request waits for its answer.
+     */
+    private void aStopOnceTheBodyIsWritten(String reason) throws Exception {
+        int size = MIB;
+        File f = Bytes.write(tmp.getRoot(), "v.mp4", Bytes.pattern(size));
+        server.bytesPerSecond = 128 * 1024;
+        Bytes.Recorder p = new Bytes.Recorder();
+        p.stopAt = size - 1;
+        p.stopWith = reason;
+        assertEquals(size, uploader().run(server.url(), f, null, p));
+        assertEquals("the stop came after the last write", reason, p.stop);
+        assertTrue(server.finalized);
+        assertEquals("the query and the one request: " + server.log, 2, server.log.size());
+    }
+
+    @Test
+    public void aCancelAfterTheLastWriteEndsAsTheAnswerSays() throws Exception {
+        aStopOnceTheBodyIsWritten(TransferException.Reason.CANCELLED);
+    }
+
+    @Test
+    public void aSystemStopAfterTheLastWriteEndsAsTheAnswerSays() throws Exception {
+        aStopOnceTheBodyIsWritten(TransferException.Reason.STOPPED_BY_SYSTEM);
+    }
+
     // ---- Memory ----
 
     @Test

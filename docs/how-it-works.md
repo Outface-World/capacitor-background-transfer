@@ -34,10 +34,12 @@ Some details:
   the one the run before ended on, and eight job runs in a row without headway end in
   `interrupted`.
 - **Android, a request body.** For every protocol, a body that makes no headway for 60 seconds
-  is ended and treated as a dropped connection. A `cancel()` or a system stop closes the
-  connection within a quarter of a second on any link, writes nothing more, and is reported with its own
-  reason. Bytes already handed to the device's network buffers still go out: on the Android
-  emulator at 1 Mbit/s, about 0.5 MB was queued in its TCP send buffer at the stop.
+  is ended and treated as a dropped connection. A `cancel()` or a system stop while the body is
+  being written closes the connection within a quarter of a second on any link, writes nothing
+  more, and is reported with its own reason. Bytes already handed to the device's network buffers
+  still go out. Once the last byte is written the request waits for its answer, since closing the
+  connection would not recall the bytes still buffered: on the Android emulator at 1 Mbit/s its
+  TCP send buffer held about 0.5 MB, four seconds or more.
 - **Order.** On Android the queue runs in the order transfers were started. On iOS every
   transfer is handed to the system at once (one connection per host keeps them one at a time),
   and the system picks the order. Each part-way iOS upload has its remainder copy made when it
