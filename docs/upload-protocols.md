@@ -13,7 +13,8 @@ Parts and blocks go one at a time, in order; uploads of different files queue on
 The plugin keeps what it has sent (S3 `ETag`s, Azure block ids, whether the commit went) in the
 transfer's record, saved as it changes, so a resume survives the app being killed. It never asks
 your app for fresh URLs while an upload runs, so make every URL last as long as the upload may
-take (below).
+take (below). On Android a `cancel()` or a system stop ends a part, a block or a `put` part-way,
+but never a commit that has gone: the upload is `finished` if the server confirms it.
 
 ## `put`
 
