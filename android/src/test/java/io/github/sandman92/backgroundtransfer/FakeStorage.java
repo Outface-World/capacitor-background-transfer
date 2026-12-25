@@ -29,12 +29,10 @@ final class FakeStorage implements AutoCloseable {
     /** Answer the next N requests with this status. */
     volatile int failStatus;
     final AtomicInteger failCount = new AtomicInteger();
-    /** Drop the connection on the next N upload chunks (keeping half) or downloads (half-way through the body). */
+    /** Drop the connection on the next N upload requests (keeping half) or downloads (half-way through the body). */
     final AtomicInteger dropCount = new AtomicInteger();
     /** Ignore Range and send the whole object with 200. */
     volatile boolean ignoreRange;
-    /** Accept only this many bytes of each non-final upload chunk (as a server that kept part of it). */
-    volatile int keepPerChunk = Integer.MAX_VALUE;
     /** Where {@code /redirect} sends the client: a path here, or a full URL elsewhere. */
     volatile String redirectTo = "/object";
     /** The status {@code /redirect} answers with. */
@@ -96,7 +94,7 @@ final class FakeStorage implements AutoCloseable {
                 return new MockResponse().setResponseCode(400);
             }
             boolean fin = command.contains("finalize");
-            received.write(data, 0, fin ? data.length : Math.min(data.length, keepPerChunk));
+            received.write(data, 0, data.length);
             if (fin) finalized = true;
         }
         return new MockResponse()

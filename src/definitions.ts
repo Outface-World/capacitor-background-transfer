@@ -109,8 +109,8 @@ interface TransferOptionsBase {
  * own authorisation (a session URL, presigned URLs, a SAS URL).
  *
  * - `firebase-resumable`: a Firebase Storage resumable upload (the
- *   `X-Goog-Upload-*` protocol: `POST` with `X-Goog-Upload-Command` `query`,
- *   `upload` and `upload, finalize`). `url` is the session URL.
+ *   `X-Goog-Upload-*` protocol: `POST` with `X-Goog-Upload-Command` `query`
+ *   and `upload, finalize`). `url` is the session URL.
  * - `put`: the whole file in one `PUT` to `url`, e.g. an S3 presigned `PUT`
  *   URL or an Azure blob SAS URL (pass `x-ms-blob-type: BlockBlob` in
  *   `headers` for Azure). An interrupted upload starts again from the first
@@ -222,7 +222,10 @@ export interface TransferRecord {
   protocol?: UploadProtocol;
   /**
    * Bytes the server holds (upload) or that have landed in `.part`
-   * (download). For `s3-multipart` and `azure-blocks`, the parts or blocks
+   * (download). For `firebase-resumable` on Android, what the session held
+   * when the request started plus the bytes sent in it (so it goes back to
+   * the session's offset when a request is cut off or stopped part-way). For
+   * `s3-multipart` and `azure-blocks`, the parts or blocks
    * stored plus the bytes of the one being sent (so it goes back to the
    * stored parts' end when a part cut off part-way is sent again); for `put`,
    * the bytes sent so far in this attempt. Below `total` until the server has

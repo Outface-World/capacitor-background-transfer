@@ -8,7 +8,7 @@ and how to start it again. For setup and a first upload see the [README](../READ
 | | Android 14+ (API 34+) | Android 6 to 13 | iOS |
 |---|---|---|---|
 | Mechanism | A user-initiated data transfer job, one per direction | A WorkManager worker promoted to a `dataSync` foreground service, one per direction | A background `URLSession` per direction, one connection per host |
-| Upload | Read from the file in place: 4 MiB chunks (`firebase-resumable`), each part or block, or the whole file (`put`) | Same | `firebase-resumable`: the whole file in one request when the server holds nothing, otherwise a temporary copy of the remaining bytes (a background session can't send a byte range). `s3-multipart`, `azure-blocks`: each part or block from a temporary copy of its range, one at a time while the app is on screen and every remaining one handed over at once when it leaves (the session still sends them one by one). `put`: the file in place. Copies are deleted when their task ends |
+| Upload | Read from the file in place: everything the session lacks in one request (`firebase-resumable`), each part or block, or the whole file (`put`) | Same | `firebase-resumable`: the whole file in one request when the server holds nothing, otherwise a temporary copy of the remaining bytes (a background session can't send a byte range). `s3-multipart`, `azure-blocks`: each part or block from a temporary copy of its range, one at a time while the app is on screen and every remaining one handed over at once when it leaves (the session still sends them one by one). `put`: the file in place. Copies are deleted when their task ends |
 | Download | Streamed to `<path>.part`, resumed with `Range` | Same | A background download task, resumed from the system's resume data or with `Range`. While it runs the bytes are in the system's own temporary file |
 | Locked, Doze, removed from Recents | Carries on | Carries on | Carries on in the system's transfer daemon, also after the app's process ends |
 | Network drops with the app off-screen | The system stops the job and runs it again when the network is back | Reported `interrupted`: a foreground service can't be started again from the background, so start the transfer again at the next launch | The system often retries by itself; if it gives up, reported `interrupted` |
@@ -23,6 +23,29 @@ Some details:
   launch schedules it afresh straight away. If the app's process dies while a job runs, the
   system starts the job again once the device leaves Doze, and it carries on from the server's
   offset or the `.part` size.
+- **Android, `firebase-resumable`.** The plugin asks the session how many bytes it holds and sends
+  the rest in one `upload, finalize` request, streamed from the file. If that request is cut
+  off (the network goes, the process is killed), the next try asks again and sends from what the
+  session kept, which can be any amount of the cut request, none included (the Firebase Storage
+  emulator keeps none). The Firebase Storage emulator (firebase-tools 15.30) refuses a request
+  body over 130 MB (HTTP 413, reported `session-refused`), so on Android it takes a file only
+  while 130 MB or less of it is still to send. A run that ends part-way leaves `bytes` at the
+  offset the session last confirmed. A job run counts as headway only when that offset is past
+  the one the run before ended on, and eight job runs in a row without headway end in
+  `interrupted`.
+- **Android, a request body.** For every protocol, a body read from the file that writes no
+  64 KiB piece for 60 seconds, or a commit body not all written in 60 seconds, is ended and
+  treated as a dropped connection. A `cancel()` or a system stop while a body read
+  from the file (the `firebase-resumable` request, a `put`, a part or a block) is being written
+  closes the connection within a quarter of a second on any link, writes nothing more, and is
+  reported with its own reason. Bytes already handed to the device's network buffers still go
+  out. From the body's last 64 KiB piece on (all of a body that small), and for the whole of an
+  `s3-multipart` or `azure-blocks` commit, the request waits for its answer instead, since the
+  server may still take it: closing the connection would not recall the bytes still buffered (on
+  the Android emulator at 1 Mbit/s its TCP send buffer held about 0.5 MB, four seconds or more),
+  and a commit is marked sent before its body goes. An upload whose last request is answered so
+  is `finished`; a part or block answered so is kept, and the stop is reported before the next
+  one or the commit.
 - **Order.** On Android the queue runs in the order transfers were started. On iOS every
   transfer is handed to the system at once (one connection per host keeps them one at a time),
   and the system picks the order. Each part-way iOS upload has its remainder copy made when it
