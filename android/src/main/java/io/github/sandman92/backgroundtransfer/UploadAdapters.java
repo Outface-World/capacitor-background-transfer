@@ -60,7 +60,7 @@ public final class UploadAdapters {
             try {
                 return attempt.run();
             } catch (TransferException e) {
-                if (!TransferException.Reason.NETWORK.equals(e.reason) || tries >= retries) throw e;
+                if (!TransferException.Reason.NETWORK.equals(e.reason) || tries >= retries || Connections.refused(e)) throw e;
                 tries++;
                 Pause.sleep(backoffMillis << (tries - 1), progress);
             }

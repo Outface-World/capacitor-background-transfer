@@ -74,7 +74,7 @@ public final class Downloader {
             try {
                 return attempt(url, dest, headers, progress, true);
             } catch (TransferException e) {
-                if (!TransferException.Reason.NETWORK.equals(e.reason) || attempt >= retries) throw e;
+                if (!TransferException.Reason.NETWORK.equals(e.reason) || attempt >= retries || Connections.refused(e)) throw e;
                 attempt++;
                 Pause.sleep(backoffMillis << (attempt - 1), progress);
             }

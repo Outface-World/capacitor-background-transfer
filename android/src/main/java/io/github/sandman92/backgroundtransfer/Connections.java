@@ -26,7 +26,13 @@ interface Connections {
     final class NoAllowedConnection extends IOException {
 
         NoAllowedConnection() {
-            super("no allowed connection (wifiOnly: the device is on mobile data or a metered network)");
+            super("no unmetered connection (wifiOnly)");
         }
+    }
+
+    /** Whether {@code e} comes from a request refused for want of an allowed connection: trying again at once refuses it again. */
+    static boolean refused(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) if (t instanceof NoAllowedConnection) return true;
+        return false;
     }
 }

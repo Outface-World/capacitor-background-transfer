@@ -108,13 +108,15 @@ How Android does it:
   system starts it once such a network appears, even with the app closed; a user-initiated job can
   only be scheduled while the app is on screen, so it has to be scheduled then, beside the other.
   One job runs the queue at a time. While the other job of the direction runs it, a job that starts
-  waits for it, and the two post their notification under one id, so one shows. The job on any
+  waits for it, and the two post their notification under one id, so one shows, naming the transfer
+  that runs. The job on any
   network isn't scheduled while only `wifiOnly` transfers are queued, so a waiting transfer shows
   no notification.
 - **Every request checks the connection.** A `wifiOnly` transfer's requests, retries included, open
   on the default network only when it is allowed at that moment, and are bound to it, so a request
   never moves to mobile data when Wi-Fi goes; with no allowed connection a request is refused
-  before anything is sent, and the run ends as after a dropped connection.
+  before anything is sent and not tried again after a pause, and the run ends as after a dropped
+  connection.
 - **Below Android 14** the worker can't wait for a network, so a `wifiOnly` transfer with no allowed
   connection is reported `interrupted` when it is started or reached in the queue, and the worker
   goes on with the next transfer.
