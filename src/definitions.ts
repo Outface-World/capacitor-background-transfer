@@ -6,8 +6,10 @@ export type TransferDirection = 'upload' | 'download';
 /**
  * Where a transfer is.
  *
- * - `queued`: waiting its turn (one transfer runs per direction), or waiting
- *   for the network on Android 14+, where the system restarts it.
+ * - `queued`: waiting its turn (one transfer runs per direction), waiting
+ *   for the network on Android 14+, where the system restarts it, or, for a
+ *   `wifiOnly` transfer, waiting for an allowed connection on Android 14+ and
+ *   in the system's hands on iOS (see `wifiOnly`).
  * - `running`: bytes are moving.
  * - `interrupted`: stopped by a network drop, the app being swiped away or
  *   the system, and won't restart by itself. Start it again with the same
@@ -101,6 +103,39 @@ interface TransferOptionsBase {
   headers?: Record<string, string>;
   /** Android only. */
   notification?: TransferNotification;
+  /**
+   * Keep the transfer off mobile data and metered connections. Default
+   * `false`: any connection. A value that isn't `true` or `false` is refused.
+   *
+   * An allowed connection is one the device counts as neither mobile data nor
+   * metered. On Android that is a network with the system's "not metered"
+   * capability, so Ethernet counts and a Wi-Fi network marked as metered
+   * doesn't. On iOS every request of the transfer refuses cellular and
+   * expensive networks (`allowsCellularAccess` and
+   * `allowsExpensiveNetworkAccess` false), so a Personal Hotspot doesn't count.
+   *
+   * With no allowed connection the transfer waits where the system can start
+   * it again, and is otherwise reported `interrupted` with reason `network`:
+   *
+   * - Android 14+: it stays `queued`, with no notification, and runs once an
+   *   allowed connection appears, with the app closed too. Other transfers
+   *   go past it.
+   * - Android 6 to 13: it is `interrupted` (`network`) at once.
+   * - iOS: a download, a `put` and an `s3-multipart` upload without
+   *   `listPartsUrl` stay `queued` in the system and run once an allowed
+   *   connection appears. An upload that asks the server first
+   *   (`firebase-resumable`, `s3-multipart` with `listPartsUrl`,
+   *   `azure-blocks`) is `interrupted` (`network`).
+   *
+   * If the allowed connection goes part-way, nothing more of the transfer
+   * goes on mobile data: it waits (Android 14+, and iOS where the system
+   * holds it) or is `interrupted` (`network`). The option is kept with the
+   * transfer and holds for every run. To change it, `cancel()` the transfer
+   * and start it again: starting a `queued` or `running` one changes nothing.
+   * No state says a transfer waits for an allowed connection; to say why one
+   * is `queued`, check the connection yourself.
+   */
+  wifiOnly?: boolean;
 }
 
 /**
@@ -240,6 +275,8 @@ export interface TransferRecord {
   message?: string;
   /** HTTP status of the response that stopped it, when there was one. */
   httpStatus?: number;
+  /** Set when the transfer was started with `wifiOnly: true`; absent otherwise. */
+  wifiOnly?: true;
   /** Milliseconds since the epoch. */
   updatedAt: number;
 }
