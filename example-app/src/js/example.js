@@ -13,14 +13,17 @@ function log(line) {
 async function refresh() {
   const { transfers } = await BackgroundTransfer.list();
   $('transfers').textContent = transfers
-    .map((t) => `${t.direction} ${t.id}: ${t.state} ${t.bytes}/${t.total}${t.reason ? ` (${t.reason})` : ''}`)
+    .map(
+      (t) =>
+        `${t.direction} ${t.id}: ${t.state} ${t.bytes}/${t.total}${t.reason ? ` (${t.reason})` : ''}${t.wifiOnly ? ' wifiOnly' : ''}`,
+    )
     .join('\n');
 }
 
 async function options() {
   const name = $('name').value.trim();
   const { uri } = await Filesystem.getUri({ directory: Directory.Data, path: name });
-  return { id: name, url: $('url').value.trim(), path: uri };
+  return { id: name, url: $('url').value.trim(), path: uri, wifiOnly: $('wifiOnly').checked };
 }
 
 async function run(what, call) {
