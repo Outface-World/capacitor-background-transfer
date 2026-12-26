@@ -167,10 +167,8 @@ public final class Runner {
     }
 
     /**
-     * The oldest queued transfer that may run now: a {@code wifiOnly} one only on an allowed
-     * connection, so the others go past it. With {@code waits} false (the worker) a {@code wifiOnly}
-     * one passed over is reported interrupted; otherwise it stays queued for the job that waits for
-     * an allowed connection. Null when none may run.
+     * The oldest queued transfer that may run now, a {@code wifiOnly} one only on an allowed connection.
+     * With {@code waits} false (the worker) a {@code wifiOnly} one passed over is reported interrupted.
      */
     static TransferRecord next(TransferStore store, String direction, Connections connections, boolean waits) {
         Boolean allowed = null;

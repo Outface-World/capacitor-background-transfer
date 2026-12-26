@@ -7,7 +7,7 @@ and how to start it again. For setup and a first upload see the [README](../READ
 
 | | Android 14+ (API 34+) | Android 6 to 13 | iOS |
 |---|---|---|---|
-| Mechanism | A user-initiated data transfer job, one per direction | A WorkManager worker promoted to a `dataSync` foreground service, one per direction | A background `URLSession` per direction, one connection per host |
+| Mechanism | A user-initiated data transfer job, one per direction, and a second while a `wifiOnly` transfer is queued ([Wi-Fi only](#wi-fi-only)) | A WorkManager worker promoted to a `dataSync` foreground service, one per direction | A background `URLSession` per direction, one connection per host |
 | Upload | Read from the file in place: everything the session lacks in one request (`firebase-resumable`), each part or block, or the whole file (`put`) | Same | `firebase-resumable`: the whole file in one request when the server holds nothing, otherwise a temporary copy of the remaining bytes (a background session can't send a byte range). `s3-multipart`, `azure-blocks`: each part or block from a temporary copy of its range, one at a time while the app is on screen and every remaining one handed over at once when it leaves (the session still sends them one by one). `put`: the file in place. Copies are deleted when their task ends |
 | Download | Streamed to `<path>.part`, resumed with `Range` | Same | A background download task, resumed from the system's resume data or with `Range`. While it runs the bytes are in the system's own temporary file |
 | Locked, Doze, removed from Recents | Carries on | Carries on | Carries on in the system's transfer daemon, also after the app's process ends |

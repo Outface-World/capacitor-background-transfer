@@ -55,9 +55,8 @@ public enum Requests {
     }
 
     /// Whether a download started again may resume from the system's resume data. The resume data
-    /// embeds the earlier attempt's request, network limit included, so it is used only when that
-    /// attempt (`previous`) had the same `wifiOnly` as this start; otherwise the download starts
-    /// afresh with a request of its own.
+    /// holds the earlier attempt's request, network limit included, so it serves only a start with
+    /// the same `wifiOnly` as `previous`.
     public static func resumesFromResumeData(previous: TransferRecord?, now: TransferRecord) -> Bool {
         (previous?.wifiOnly == true) == (now.wifiOnly == true)
     }

@@ -7,9 +7,8 @@ import androidx.annotation.RequiresApi;
 
 /**
  * Android 14+: a user-initiated data transfer job that works through a direction's queue, one on any
- * network and one that waits for an unmetered network ({@link Scheduler}), one running the queue at a
- * time. The job on any network leaves a {@code wifiOnly} transfer queued while there is no allowed
- * connection. It keeps running with the device
+ * network and one that waits for an unmetered network, one running the queue at a time
+ * (docs/how-it-works.md, "Wi-Fi only"). It keeps running with the device
  * locked, in Doze and after the app is removed from Recents, and when the
  * network goes the system stops it and starts it again once the network is
  * back. Only force-stop, or the user stopping it from the

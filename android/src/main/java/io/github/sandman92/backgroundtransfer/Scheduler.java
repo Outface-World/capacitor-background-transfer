@@ -115,12 +115,9 @@ final class Scheduler {
     }
 
     /**
-     * Schedules the hosts {@code direction}'s queued transfers need, leaving alone one already working
-     * through the queue in this process. On Android 14+ this must happen while the app is visible,
-     * which is when the plugin's methods and its load run: each job is scheduled afresh, replacing one
-     * the system holds back (after a quota or other system stop it can wait minutes), the job on any
-     * network while a transfer without {@code wifiOnly} is queued and the unmetered job while a
-     * {@code wifiOnly} one is. Throws when the system refuses.
+     * Schedules the hosts the queue needs, except one running it in this process. On Android 14+ this
+     * must happen while the app is visible, which is when the plugin's methods and its load run. Throws
+     * when the system refuses.
      */
     static void schedule(Context context, String direction) {
         List<TransferRecord> queued = store(context).queued(direction);
