@@ -36,9 +36,8 @@ public class BackgroundTransferPlugin extends Plugin implements Runner.Events {
         getBridge().execute(() -> {
             for (String direction : new String[] { TransferRecord.UPLOAD, TransferRecord.DOWNLOAD }) {
                 try {
-                    if (Runner.reconcile(store, direction, Scheduler.hostScheduled(getContext(), direction))) {
-                        Scheduler.schedule(getContext(), direction);
-                    }
+                    Runner.reconcile(store, direction, Scheduler.hostScheduled(getContext(), direction));
+                    Scheduler.schedule(getContext(), direction);
                 } catch (RuntimeException e) {
                     android.util.Log.w("BackgroundTransfer", "could not resume the " + direction + " queue: " + e);
                 }
@@ -142,6 +141,14 @@ public class BackgroundTransferPlugin extends Plugin implements Runner.Events {
                 return;
             }
         }
+        // JSONObject.opt gives null when absent and JSONObject.NULL for null, which is refused.
+        Object wifiOnly = call.getData().opt("wifiOnly");
+        String refusedWifiOnly = TransferPaths.checkWifiOnly(wifiOnly);
+        if (refusedWifiOnly != null) {
+            call.reject(refusedWifiOnly);
+            return;
+        }
+        r.wifiOnly = Boolean.TRUE.equals(wifiOnly);
         JSObject n = call.getObject("notification");
         if (n != null) {
             r.channelId = n.getString("channelId");
@@ -151,11 +158,11 @@ public class BackgroundTransferPlugin extends Plugin implements Runner.Events {
         }
         getBridge().execute(() -> {
             try {
-                Runner.Enqueued queued = Runner.enqueue(store, r);
-                // No run in this process: schedule afresh, replacing any job the system is holding back
-                // (after a quota or other system stop it can wait minutes). The app is visible now.
-                if (queued.needsHost) Scheduler.schedule(getContext(), direction);
-                call.resolve(event(queued.record));
+                TransferRecord queued = Runner.enqueue(store, r, new DeviceConnections(getContext()), Scheduler.usesJob());
+                // The app is visible now, so the host can be scheduled; Scheduler leaves alone a host
+                // already working through the queue in this process.
+                Scheduler.schedule(getContext(), direction);
+                call.resolve(event(queued));
             } catch (Exception e) {
                 call.reject("could not start the " + direction + ": " + e.getMessage(), e);
             }

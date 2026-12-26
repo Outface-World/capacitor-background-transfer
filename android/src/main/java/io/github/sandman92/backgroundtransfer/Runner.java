@@ -1,6 +1,9 @@
 package io.github.sandman92.backgroundtransfer;
 
 import java.io.File;
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLConnection;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -23,7 +26,9 @@ public final class Runner {
         /** The host should be rescheduled by the system (the job, after the network went or the system stopped it). */
         RESCHEDULE,
         /** A transfer was interrupted and the host can't wait for the network (the worker): the rest waits for the next open. */
-        INTERRUPTED
+        INTERRUPTED,
+        /** Only {@code wifiOnly} transfers are left and there is no allowed connection: the job that waits for one runs them. */
+        WAITING
     }
 
     /** The job or the worker. */
@@ -36,6 +41,9 @@ public final class Runner {
 
         /** Non-null once the system has told the host to stop. */
         String systemStopReason();
+
+        /** Whether there is an allowed connection for a {@code wifiOnly} transfer, and how its requests open. */
+        Connections connections();
     }
 
     /** The plugin, while the app is open. */
@@ -56,6 +64,7 @@ public final class Runner {
 
     private static final Map<String, Object> locks = new ConcurrentHashMap<>();
     private static final Map<String, Boolean> active = new ConcurrentHashMap<>();
+    private static final Map<String, String> holders = new ConcurrentHashMap<>();
     private static final Map<String, String> current = new ConcurrentHashMap<>();
     private static final Map<String, String> stopRequests = new ConcurrentHashMap<>();
     private static volatile Events events;
@@ -82,10 +91,23 @@ public final class Runner {
 
     /** Claims the queue for a host; false if another host in this process already has it. */
     public static boolean begin(String direction) {
+        return begin(direction, "worker");
+    }
+
+    /** As {@link #begin(String)}, naming the host ({@link #holder}). */
+    public static boolean begin(String direction, String host) {
         synchronized (lock(direction)) {
             if (isActive(direction)) return false;
             active.put(direction, true);
+            holders.put(direction, host);
             return true;
+        }
+    }
+
+    /** The host working through {@code direction}'s queue in this process, as it named itself to {@link #begin}, or null. */
+    public static String holder(String direction) {
+        synchronized (lock(direction)) {
+            return isActive(direction) ? holders.get(direction) : null;
         }
     }
 
@@ -93,6 +115,7 @@ public final class Runner {
     public static void end(String direction) {
         synchronized (lock(direction)) {
             active.put(direction, false);
+            holders.remove(direction);
         }
     }
 
@@ -107,11 +130,62 @@ public final class Runner {
         public final TransferRecord record;
         /** True when no host is working through the queue, so the caller must schedule one. */
         public final boolean needsHost;
+        /** False when a transfer with the same id was already queued or running, and was left alone. */
+        public final boolean started;
 
-        Enqueued(TransferRecord record, boolean needsHost) {
+        Enqueued(TransferRecord record, boolean needsHost, boolean started) {
             this.record = record;
             this.needsHost = needsHost;
+            this.started = started;
         }
+    }
+
+    /**
+     * As {@link #enqueue(TransferStore, TransferRecord)}. A new {@code wifiOnly} transfer with no
+     * allowed connection is reported interrupted at once when the host can't wait for one
+     * ({@code waits} false, the worker); returns the record as it now is.
+     */
+    public static TransferRecord enqueue(TransferStore store, TransferRecord wanted, Connections connections, boolean waits) {
+        synchronized (lock(wanted.direction)) {
+            Enqueued queued = enqueue(store, wanted);
+            TransferRecord r = queued.record;
+            if (queued.started && r.wifiOnly && !waits && connections != null && !connections.allowed()) {
+                return noAllowedConnection(store, r);
+            }
+            return r;
+        }
+    }
+
+    /** A {@code wifiOnly} transfer the worker can't run for want of an allowed connection: interrupted, as a dropped connection is. */
+    private static TransferRecord noAllowedConnection(TransferStore store, TransferRecord r) {
+        r.state = TransferRecord.INTERRUPTED;
+        r.reason = TransferException.Reason.NETWORK;
+        r.message = new Connections.NoAllowedConnection().getMessage();
+        TransferRecord stored = store.put(r);
+        emit("stateChange", stored);
+        return stored;
+    }
+
+    /**
+     * The oldest queued transfer that may run now: a {@code wifiOnly} one only on an allowed
+     * connection, so the others go past it. With {@code waits} false (the worker) a {@code wifiOnly}
+     * one passed over is reported interrupted; otherwise it stays queued for the job that waits for
+     * an allowed connection. Null when none may run.
+     */
+    static TransferRecord next(TransferStore store, String direction, Connections connections, boolean waits) {
+        Boolean allowed = null;
+        for (TransferRecord r : store.queued(direction)) {
+            if (!r.wifiOnly) return r;
+            if (allowed == null) allowed = connections.allowed();
+            if (allowed) return r;
+            if (!waits) noAllowedConnection(store, r);
+        }
+        return null;
+    }
+
+    /** What {@link #drain} would run next, without changing anything: for the notification a job posts as it starts. */
+    public static TransferRecord peek(TransferStore store, String direction, Connections connections) {
+        return next(store, direction, connections, true);
     }
 
     /**
@@ -124,7 +198,7 @@ public final class Runner {
         synchronized (lock(wanted.direction)) {
             TransferRecord existing = store.get(wanted.direction, wanted.id);
             if (existing != null && existing.isActive()) {
-                return new Enqueued(existing, !isActive(wanted.direction));
+                return new Enqueued(existing, !isActive(wanted.direction), false);
             }
             wanted.state = TransferRecord.QUEUED;
             wanted.reason = null;
@@ -147,7 +221,7 @@ public final class Runner {
             }
             TransferRecord stored = store.put(wanted);
             emit("stateChange", stored);
-            return new Enqueued(stored, !isActive(wanted.direction));
+            return new Enqueued(stored, !isActive(wanted.direction), true);
         }
     }
 
@@ -237,10 +311,10 @@ public final class Runner {
                 TransferRecord r;
                 synchronized (lock(direction)) {
                     if (host.systemStopReason() != null) return Outcome.RESCHEDULE;
-                    r = store.nextQueued(direction);
+                    r = next(store, direction, host.connections(), host.waitsForNetwork());
                     if (r == null) {
                         active.put(direction, false);
-                        return Outcome.DONE;
+                        return store.nextQueued(direction) == null ? Outcome.DONE : Outcome.WAITING;
                     }
                     r.state = TransferRecord.RUNNING;
                     r.reason = null;
@@ -259,6 +333,7 @@ public final class Runner {
         } finally {
             synchronized (lock(direction)) {
                 active.put(direction, false);
+                holders.remove(direction);
                 current.remove(direction);
             }
         }
@@ -300,6 +375,11 @@ public final class Runner {
                 stamps[1] = System.currentTimeMillis();
                 store.put(r);
             }
+
+            @Override
+            public URLConnection open(URL url) throws IOException {
+                return r.wifiOnly ? host.connections().openAllowed(url) : url.openConnection();
+            }
         };
         try {
             long total = TransferRecord.UPLOAD.equals(r.direction)
@@ -337,6 +417,18 @@ public final class Runner {
         if (e.isResumable()) {
             r.idleRuns = moved ? 0 : r.idleRuns + 1;
             boolean systemStop = host.systemStopReason() != null;
+            if (r.wifiOnly && !systemStop && !host.connections().allowed()) {
+                // The allowed connection went. The job leaves it queued, for the job that waits for one,
+                // and goes on with the rest; the worker reports it, and goes on while a connection is left.
+                if (host.waitsForNetwork()) {
+                    r.state = TransferRecord.QUEUED;
+                    emit("stateChange", store.put(r));
+                    return null;
+                }
+                r.state = TransferRecord.INTERRUPTED;
+                emit("stateChange", store.put(r));
+                return host.connections().connected() ? null : Outcome.INTERRUPTED;
+            }
             if (host.waitsForNetwork() && (systemStop || r.idleRuns < MAX_IDLE_RUNS)) {
                 // The job: back in the queue, first in line; the system starts the job again when it can.
                 r.state = TransferRecord.QUEUED;

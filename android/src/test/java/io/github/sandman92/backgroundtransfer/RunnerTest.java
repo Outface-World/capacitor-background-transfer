@@ -29,6 +29,7 @@ public class RunnerTest {
 
         final boolean waits;
         volatile String stop;
+        final FakeConnections connections = new FakeConnections();
 
         Host(boolean waits) {
             this.waits = waits;
@@ -45,6 +46,11 @@ public class RunnerTest {
         @Override
         public String systemStopReason() {
             return stop;
+        }
+
+        @Override
+        public Connections connections() {
+            return connections;
         }
     }
 

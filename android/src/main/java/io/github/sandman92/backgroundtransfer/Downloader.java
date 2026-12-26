@@ -99,7 +99,7 @@ public final class Downloader {
             int code;
             int hops = 0;
             while (true) {
-                c = (HttpURLConnection) target.openConnection();
+                c = (HttpURLConnection) Http.open(target, progress);
                 c.setInstanceFollowRedirects(false);
                 c.setUseCaches(false);
                 c.setConnectTimeout(30_000);

@@ -14,11 +14,21 @@ import androidx.work.WorkManager;
 import java.io.File;
 import java.util.List;
 
-/** Starts the host for a direction: the user-initiated job on Android 14+, the worker below. */
+/**
+ * Starts the host for a direction: on Android 14+ two user-initiated jobs, one on any network for the
+ * transfers that may use any connection and one that waits for an unmetered network for the
+ * {@code wifiOnly} ones; the worker below.
+ */
 final class Scheduler {
 
     static final int UPLOAD_JOB = 0x0B7A0001;
     static final int DOWNLOAD_JOB = 0x0B7A0002;
+    static final int UPLOAD_UNMETERED_JOB = 0x0B7A0003;
+    static final int DOWNLOAD_UNMETERED_JOB = 0x0B7A0004;
+
+    /** How each job names itself to {@link Runner#begin(String, String)}. */
+    static final String ANY = "job";
+    static final String UNMETERED = "unmetered-job";
 
     private Scheduler() {}
 
@@ -68,14 +78,19 @@ final class Scheduler {
         return dir;
     }
 
-    static int jobIdFor(String direction) {
-        return TransferRecord.UPLOAD.equals(direction) ? UPLOAD_JOB : DOWNLOAD_JOB;
+    static int jobIdFor(String direction, boolean unmetered) {
+        if (TransferRecord.UPLOAD.equals(direction)) return unmetered ? UPLOAD_UNMETERED_JOB : UPLOAD_JOB;
+        return unmetered ? DOWNLOAD_UNMETERED_JOB : DOWNLOAD_JOB;
     }
 
     static String directionOfJob(int jobId) {
-        if (jobId == UPLOAD_JOB) return TransferRecord.UPLOAD;
-        if (jobId == DOWNLOAD_JOB) return TransferRecord.DOWNLOAD;
+        if (jobId == UPLOAD_JOB || jobId == UPLOAD_UNMETERED_JOB) return TransferRecord.UPLOAD;
+        if (jobId == DOWNLOAD_JOB || jobId == DOWNLOAD_UNMETERED_JOB) return TransferRecord.DOWNLOAD;
         return null;
+    }
+
+    static boolean isUnmetered(int jobId) {
+        return jobId == UPLOAD_UNMETERED_JOB || jobId == DOWNLOAD_UNMETERED_JOB;
     }
 
     private static String workName(String direction) {
@@ -86,7 +101,9 @@ final class Scheduler {
     static boolean hostScheduled(Context context, String direction) {
         if (usesJob()) {
             JobScheduler js = context.getSystemService(JobScheduler.class);
-            return js != null && js.getPendingJob(jobIdFor(direction)) != null;
+            return (
+                js != null && (js.getPendingJob(jobIdFor(direction, false)) != null || js.getPendingJob(jobIdFor(direction, true)) != null)
+            );
         }
         try {
             List<WorkInfo> infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork(workName(direction)).get();
@@ -98,15 +115,29 @@ final class Scheduler {
     }
 
     /**
-     * Schedules the host. On Android 14+ this must happen while the app is
-     * visible, which is when the plugin's methods and its load run. Throws
-     * when the system refuses.
+     * Schedules the hosts {@code direction}'s queued transfers need, leaving alone one already working
+     * through the queue in this process. On Android 14+ this must happen while the app is visible,
+     * which is when the plugin's methods and its load run: each job is scheduled afresh, replacing one
+     * the system holds back (after a quota or other system stop it can wait minutes), the job on any
+     * network while a transfer without {@code wifiOnly} is queued and the unmetered job while a
+     * {@code wifiOnly} one is. Throws when the system refuses.
      */
     static void schedule(Context context, String direction) {
+        List<TransferRecord> queued = store(context).queued(direction);
+        if (queued.isEmpty()) return;
         if (usesJob()) {
-            scheduleJob(context, direction);
+            String holder = Runner.holder(direction);
+            boolean any = false;
+            boolean unmetered = false;
+            for (TransferRecord r : queued) {
+                if (r.wifiOnly) unmetered = true;
+                else any = true;
+            }
+            if (any && !ANY.equals(holder)) scheduleJob(context, direction, false, queued);
+            if (unmetered && !UNMETERED.equals(holder)) scheduleJob(context, direction, true, queued);
             return;
         }
+        if (Runner.isActive(direction)) return;
         OneTimeWorkRequest request = new OneTimeWorkRequest.Builder(TransferWorker.class)
             .setInputData(new Data.Builder().putString(TransferWorker.KEY_DIRECTION, direction).build())
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -116,11 +147,11 @@ final class Scheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(workName(direction), ExistingWorkPolicy.APPEND_OR_REPLACE, request);
     }
 
-    private static void scheduleJob(Context context, String direction) {
+    private static void scheduleJob(Context context, String direction, boolean unmetered, List<TransferRecord> queued) {
         if (Build.VERSION.SDK_INT < 34) return;
         long bytes = 0;
-        for (TransferRecord r : store(context).all()) {
-            if (!direction.equals(r.direction) || !TransferRecord.QUEUED.equals(r.state)) continue;
+        for (TransferRecord r : queued) {
+            if (r.wifiOnly != unmetered) continue;
             if (TransferRecord.UPLOAD.equals(direction)) {
                 long size = new File(r.path).length();
                 bytes += Math.max(0, size - Math.max(0, r.bytes));
@@ -130,9 +161,9 @@ final class Scheduler {
         }
         long estimate = bytes > 0 ? bytes : JobInfo.NETWORK_BYTES_UNKNOWN;
         boolean upload = TransferRecord.UPLOAD.equals(direction);
-        JobInfo job = new JobInfo.Builder(jobIdFor(direction), new ComponentName(context, TransferJobService.class))
+        JobInfo job = new JobInfo.Builder(jobIdFor(direction, unmetered), new ComponentName(context, TransferJobService.class))
             .setUserInitiated(true)
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+            .setRequiredNetworkType(unmetered ? JobInfo.NETWORK_TYPE_UNMETERED : JobInfo.NETWORK_TYPE_ANY)
             .setEstimatedNetworkBytes(upload ? JobInfo.NETWORK_BYTES_UNKNOWN : estimate, upload ? estimate : JobInfo.NETWORK_BYTES_UNKNOWN)
             .setPersisted(true)
             .build();
