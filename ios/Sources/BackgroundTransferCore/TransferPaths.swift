@@ -29,6 +29,14 @@ public enum TransferPaths {
         s.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7f }
     }
 
+    /// What is wrong with a `wifiOnly` option as JavaScript sent it (absent, or a boolean), or nil.
+    /// A JavaScript boolean arrives as a `CFBoolean`; a number is an `NSNumber` too, and is refused.
+    public static func checkWifiOnly(_ value: Any?) -> String? {
+        guard let value = value else { return nil }
+        if let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() { return nil }
+        return "wifiOnly must be true or false"
+    }
+
     /// The wrapper's checks on the path's shape: absolute, naming a file, no `..` segment.
     public static func checkShape(_ path: String) -> String? {
         if path.isEmpty { return "path is required" }
