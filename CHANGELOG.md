@@ -1,7 +1,16 @@
 # Changelog
 
-## 0.2.1 (unreleased)
+## 0.3.0 (unreleased)
 
+- A `wifiOnly` option on `upload()` and `download()` keeps a transfer off mobile data and metered
+  connections (#53). It is kept with the transfer's record, which shows `wifiOnly: true`, and holds for
+  every run the system starts. Android 14+: the transfer stays `queued` until an unmetered network
+  appears, in a second user-initiated job per direction, and transfers without the option go past it.
+  Android 6 to 13: it is `interrupted` (`network`) when there is no unmetered network. iOS: every
+  request refuses cellular and expensive networks; a download, a `put` and an `s3-multipart` upload
+  without `listPartsUrl` wait in the system, and an upload that asks the server first is `interrupted`
+  (`network`). If the allowed connection goes part-way, nothing more of the transfer is sent on mobile
+  data. Transfers without the option are unchanged. The example app has a Wi-Fi only switch.
 - Android: a `firebase-resumable` upload sends everything the session lacks in one streamed
   `upload, finalize` request, as iOS does, in place of one request per 4 MiB chunk (#51). A
   request cut off part-way carries on from what the session kept. A `cancel()` or a system stop
