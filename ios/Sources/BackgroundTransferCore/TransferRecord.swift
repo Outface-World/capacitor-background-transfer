@@ -20,6 +20,9 @@ public struct TransferRecord: Codable, Equatable {
     public var updatedAt: Double = 0
     public var queuedAt: Double = 0
     public var headers: [String: String] = [:]
+    /// Every request refuses cellular and expensive networks (`Requests.limit`). Nil in a record
+    /// stored by an earlier version: not Wi-Fi only.
+    public var wifiOnly: Bool?
     /// Upload: the server's offset when this task was made; the task sends the bytes after it.
     public var startOffset: Int64 = 0
     /// Upload: the temporary copy of the bytes after `startOffset`, when there is one.
@@ -75,6 +78,7 @@ public struct TransferRecord: Codable, Equatable {
         if let reason = reason { o["reason"] = reason }
         if let message = message { o["message"] = message }
         if let httpStatus = httpStatus { o["httpStatus"] = httpStatus }
+        if wifiOnly == true { o["wifiOnly"] = true }
         return o
     }
 }

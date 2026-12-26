@@ -6,8 +6,9 @@ import android.os.Build;
 import androidx.annotation.RequiresApi;
 
 /**
- * Android 14+: a user-initiated data transfer job, one per direction, that
- * works through that direction's queue. It keeps running with the device
+ * Android 14+: a user-initiated data transfer job that works through a direction's queue, one on any
+ * network and one that waits for an unmetered network, one running the queue at a time
+ * (docs/how-it-works.md, "Wi-Fi only"). It keeps running with the device
  * locked, in Doze and after the app is removed from Recents, and when the
  * network goes the system stops it and starts it again once the network is
  * back. Only force-stop, or the user stopping it from the
@@ -27,24 +28,33 @@ public class TransferJobService extends JobService {
         int jobId = params.getJobId();
         String direction = Scheduler.directionOfJob(jobId);
         if (direction == null) return false;
+        boolean unmetered = Scheduler.isUnmetered(jobId);
+        String self = unmetered ? Scheduler.UNMETERED : Scheduler.ANY;
+        String other = unmetered ? Scheduler.ANY : Scheduler.UNMETERED;
+        Connections connections = new DeviceConnections(this);
         JobRuns.Run run = runs.start(jobId);
         TransferStore store = Scheduler.store(this);
-        // A user-initiated job must post its notification as soon as it starts.
+        // A user-initiated job must post its notification as soon as it starts. Both jobs of a
+        // direction post under one id, so it names the transfer the other job may be running.
         setNotification(
             params,
             Notifications.idFor(direction),
-            Notifications.build(this, direction, store.nextQueued(direction)),
+            Notifications.build(this, direction, Runner.shown(store, direction, connections)),
             JOB_END_NOTIFICATION_POLICY_REMOVE
         );
         new Thread(() -> {
             // The previous run may still be in its last request after onStopJob: let it end first.
+            // While the direction's other job runs the queue, wait for it however long it takes: it
+            // runs everything this one would, and what it leaves is this one's.
             long until = System.currentTimeMillis() + WAIT_FOR_PREVIOUS_MS;
-            while (!Runner.begin(direction)) {
+            while (!Runner.begin(direction, self)) {
                 if (run.stopReason != null) {
                     runs.end(jobId, run);
                     return;
                 }
-                if (System.currentTimeMillis() > until) {
+                if (other.equals(Runner.holder(direction))) {
+                    until = System.currentTimeMillis() + WAIT_FOR_PREVIOUS_MS;
+                } else if (System.currentTimeMillis() > until) {
                     runs.end(jobId, run);
                     jobFinished(params, true);
                     return;
@@ -82,18 +92,26 @@ public class TransferJobService extends JobService {
                     public String systemStopReason() {
                         return run.stopReason;
                     }
+
+                    @Override
+                    public Connections connections() {
+                        return connections;
+                    }
                 }
             );
             runs.end(jobId, run);
-            // After onStopJob the system has already decided; jobFinished must not be called.
-            if (run.stopReason == null) jobFinished(params, outcome == Runner.Outcome.RESCHEDULE);
+            // After onStopJob the system has already decided; jobFinished must not be called. What the
+            // job on any network leaves waiting is the unmetered job's; that one waits for its network again.
+            boolean again = outcome == Runner.Outcome.RESCHEDULE || (unmetered && outcome == Runner.Outcome.WAITING);
+            if (run.stopReason == null) jobFinished(params, again);
         }, "BackgroundTransferJob-" + direction).start();
         return true;
     }
 
     @Override
     public void onNetworkChanged(JobParameters params) {
-        // Each request opens its own connection on the default network; nothing to move.
+        // Each request opens its own connection on the default network, or a wifiOnly one on the
+        // allowed network it checks for afresh; nothing to move.
     }
 
     @Override

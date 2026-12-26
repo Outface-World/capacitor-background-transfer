@@ -197,6 +197,9 @@ final class TransferManager: NSObject {
             r.refusedStatus = nil
             r.currentPart = nil
             if r.direction == .download {
+                if !Requests.resumesFromResumeData(previous: self.store.get(key: wanted.key), now: r) {
+                    try? FileManager.default.removeItem(at: self.resumeDataURL(r.key))
+                }
                 r.bytes = (try? Files.fileSize(Files.partURL(for: URL(fileURLWithPath: r.path)))) ?? 0
             } else if UploadProtocol.resolve(r.protocol)?.inParts == true, let existing = self.store.get(key: wanted.key),
                       PartsUpload.carriesOver(existing, r, fileSize: (try? Files.fileSize(URL(fileURLWithPath: r.path))) ?? -2) {
@@ -267,7 +270,7 @@ final class TransferManager: NSObject {
             return
         }
         r.total = size
-        guard let url = URL(string: r.url) else {
+        guard URL(string: r.url) != nil else {
             fail(&r, Reason.sessionRefused, "not a URL")
             return
         }
@@ -283,20 +286,18 @@ final class TransferManager: NSObject {
             return
         }
         // Ask the session what it holds. A plain (foreground) request: the app is on screen now.
-        querySession(url, headers: r.headers) { response, error in
+        querySession(r) { response, error in
             self.afterQuery(r, file: file, size: size, response: response, error: error)
         }
     }
 
-    /// `X-Goog-Upload-Command: query` on a plain ephemeral session; calls back on `queue`.
-    private func querySession(_ url: URL, headers: [String: String], done: @escaping (URLResponse?, Error?) -> Void) {
-        var query = URLRequest(url: url)
-        query.httpMethod = "POST"
-        query.setValue("query", forHTTPHeaderField: "X-Goog-Upload-Command")
-        for (k, v) in headers { query.setValue(v, forHTTPHeaderField: k) }
-        query.httpBody = Data()
-        // Inside the ~30 s a relaunched app gets: the completion handler waits for this answer.
-        query.timeoutInterval = UploadOutcome.checkTimeout
+    /// `X-Goog-Upload-Command: query` on a plain ephemeral session; calls back on `queue`. A plain
+    /// session doesn't wait for connectivity, so a `wifiOnly` query with no allowed connection fails at once.
+    private func querySession(_ record: TransferRecord, done: @escaping (URLResponse?, Error?) -> Void) {
+        guard let query = Requests.sessionQuery(record) else {
+            queue.async { done(nil, NSError(domain: NSURLErrorDomain, code: NSURLErrorBadURL)) }
+            return
+        }
         let probe = URLSession(configuration: .ephemeral, delegate: SameOriginRedirects(), delegateQueue: nil)
         probe.dataTask(with: query) { _, response, error in
             probe.finishTasksAndInvalidate()
@@ -369,14 +370,7 @@ final class TransferManager: NSObject {
     /// Hands the upload to the background session: `source` holds the bytes from `offset` to the end.
     private func sendUpload(_ record: TransferRecord, from source: URL, offset: Int64) {
         var r = record
-        guard let url = URL(string: r.url) else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }
-        request.setValue("upload, finalize", forHTTPHeaderField: "X-Goog-Upload-Command")
-        request.setValue(String(offset), forHTTPHeaderField: "X-Goog-Upload-Offset")
-        // A body sent without one goes as a form.
-        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        guard let request = Requests.finalize(r, offset: offset) else { return }
         let task = uploadSession.uploadTask(with: request, fromFile: source)
         task.taskDescription = r.key
         r.startOffset = offset
@@ -655,7 +649,7 @@ final class TransferManager: NSObject {
 
     private func startDownload(_ record: TransferRecord) {
         var r = record
-        guard let url = URL(string: r.url) else {
+        guard URL(string: r.url) != nil else {
             fail(&r, Reason.sessionRefused, "not a URL")
             return
         }
@@ -669,15 +663,15 @@ final class TransferManager: NSObject {
         let have = (try? Files.fileSize(part)) ?? 0
         let task: URLSessionDownloadTask
         if let data = try? Data(contentsOf: resumeDataURL(r.key)) {
-            // The system kept the bytes of an earlier attempt; it resumes those itself.
+            // The system kept the bytes of an earlier attempt with the same wifiOnly (enqueue drops it
+            // otherwise); it resumes those itself, with that attempt's request.
             try? FileManager.default.removeItem(at: resumeDataURL(r.key))
             task = downloadSession.downloadTask(withResumeData: data)
-        } else {
-            var request = URLRequest(url: url)
-            for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }
-            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-            if have > 0 { request.setValue("bytes=\(have)-", forHTTPHeaderField: "Range") }
+        } else if let request = Requests.download(r, from: have) {
             task = downloadSession.downloadTask(with: request)
+        } else {
+            fail(&r, Reason.sessionRefused, "not a URL")
+            return
         }
         task.taskDescription = r.key
         r.bytes = have
@@ -878,13 +872,13 @@ final class TransferManager: NSObject {
         r.taskIdentifier = nil
         r.refusedStatus = status
         r = store.put(r)
-        guard let url = URL(string: r.url) else {
+        guard URL(string: r.url) != nil else {
             apply(.failed(reason: Reason.sessionRefused, message: "not a URL"), to: &r, httpStatus: status)
             return
         }
         hold()
         let time = BackgroundTime("BackgroundTransfer session check")
-        querySession(url, headers: r.headers) { response, error in
+        querySession(r) { response, error in
             defer {
                 time.end()
                 self.release()

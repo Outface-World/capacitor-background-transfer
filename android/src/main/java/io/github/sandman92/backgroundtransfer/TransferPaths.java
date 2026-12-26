@@ -51,6 +51,11 @@ final class TransferPaths {
         return null;
     }
 
+    /** What is wrong with a {@code wifiOnly} option as JavaScript sent it (absent, or a boolean), or null. */
+    static String checkWifiOnly(Object value) {
+        return value == null || value instanceof Boolean ? null : "wifiOnly must be true or false";
+    }
+
     /** The wrapper's checks on the path's shape: absolute, naming a file, no {@code ..} segment. */
     static String checkShape(String path) {
         if (path == null || path.isEmpty()) return "path is required";

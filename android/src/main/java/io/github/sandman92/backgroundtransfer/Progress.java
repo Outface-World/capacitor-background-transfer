@@ -1,5 +1,9 @@
 package io.github.sandman92.backgroundtransfer;
 
+import java.io.IOException;
+import java.net.URL;
+import java.net.URLConnection;
+
 /** What an {@link Uploader} or {@link Downloader} reports, and how it is told to stop. */
 public interface Progress {
     /** Bytes the server holds (upload) or that are on disk (download), and the total (-1 if unknown). */
@@ -13,4 +17,12 @@ public interface Progress {
 
     /** Saves the record now: an adapter has changed what it resumes from (a part sent, the commit sent). */
     default void saveState() {}
+
+    /**
+     * Opens every request's connection, retries included: on the default network, or for a
+     * {@code wifiOnly} transfer on the allowed one only ({@link Connections#openAllowed}).
+     */
+    default URLConnection open(URL url) throws IOException {
+        return url.openConnection();
+    }
 }

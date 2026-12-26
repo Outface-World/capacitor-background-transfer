@@ -8,6 +8,7 @@
       body { font: 14px/1.4 -apple-system, system-ui, sans-serif; margin: 0; padding: calc(env(safe-area-inset-top) + 12px) 12px 12px; }
       label { display: block; margin-top: 8px; }
       input { width: 100%; box-sizing: border-box; font: inherit; padding: 6px; }
+      input[type='checkbox'] { width: auto; margin-right: 6px; }
       button { margin: 8px 6px 0 0; font: inherit; padding: 6px 10px; }
       pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; background: #f4f4f4; padding: 8px; }
     </style>
@@ -21,6 +22,7 @@
     <label>File name in the app's data directory
       <input id="name" value="example.bin" autocomplete="off" />
     </label>
+    <label><input id="wifiOnly" type="checkbox" />Wi-Fi only (Upload and Download stay off mobile data and metered networks)</label>
     <button id="upload">Upload</button>
     <button id="download">Download</button>
     <button id="cancel">Cancel</button>

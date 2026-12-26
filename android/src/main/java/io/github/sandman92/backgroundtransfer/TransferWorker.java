@@ -43,7 +43,9 @@ public class TransferWorker extends Worker {
         if (direction == null) return Result.failure();
         TransferStore store = Scheduler.store(getApplicationContext());
         if (!Runner.begin(direction)) return Result.success();
-        TransferRecord first = store.nextQueued(direction);
+        Connections connections = new DeviceConnections(getApplicationContext());
+        // Without an allowed connection a wifiOnly transfer is reported interrupted here: the worker can't wait.
+        TransferRecord first = Runner.next(store, direction, connections, false);
         if (first == null) {
             Runner.end(direction);
             return Result.success();
@@ -77,6 +79,11 @@ public class TransferWorker extends Worker {
                 @Override
                 public String systemStopReason() {
                     return isStopped() ? TransferException.Reason.STOPPED_BY_SYSTEM : null;
+                }
+
+                @Override
+                public Connections connections() {
+                    return connections;
                 }
             }
         );
