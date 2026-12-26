@@ -6,7 +6,7 @@ import java.net.URLConnection;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** {@link Connections} a test turns on and off: allowed (unmetered) and connected at first. */
-final class FakeConnections implements Connections {
+class FakeConnections implements Connections {
 
     volatile boolean allowed = true;
     volatile boolean connected = true;

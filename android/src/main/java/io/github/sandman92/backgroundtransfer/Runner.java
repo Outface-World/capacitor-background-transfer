@@ -128,7 +128,7 @@ public final class Runner {
     public static final class Enqueued {
 
         public final TransferRecord record;
-        /** True when no host is working through the queue, so the caller must schedule one. */
+        /** True when no host in this process was working through the queue. */
         public final boolean needsHost;
         /** False when a transfer with the same id was already queued or running, and was left alone. */
         public final boolean started;
@@ -171,19 +171,31 @@ public final class Runner {
      * With {@code waits} false (the worker) a {@code wifiOnly} one passed over is reported interrupted.
      */
     static TransferRecord next(TransferStore store, String direction, Connections connections, boolean waits) {
-        Boolean allowed = null;
-        for (TransferRecord r : store.queued(direction)) {
-            if (!r.wifiOnly) return r;
-            if (allowed == null) allowed = connections.allowed();
-            if (allowed) return r;
-            if (!waits) noAllowedConnection(store, r);
+        // Under the lock, so a cancel can't land between reading a record and storing it interrupted.
+        synchronized (lock(direction)) {
+            Boolean allowed = null;
+            for (TransferRecord r : store.queued(direction)) {
+                if (!r.wifiOnly) return r;
+                if (allowed == null) allowed = connections.allowed();
+                if (allowed) return r;
+                if (!waits) noAllowedConnection(store, r);
+            }
+            return null;
         }
-        return null;
     }
 
-    /** What {@link #drain} would run next, without changing anything: for the notification a job posts as it starts. */
-    public static TransferRecord peek(TransferStore store, String direction, Connections connections) {
-        return next(store, direction, connections, true);
+    /**
+     * The transfer a job's first notification names, without changing anything: the one running now,
+     * or else the one {@link #drain} would run next.
+     */
+    public static TransferRecord shown(TransferStore store, String direction, Connections connections) {
+        synchronized (lock(direction)) {
+            String key = current.get(direction);
+            if (key != null) {
+                for (TransferRecord r : store.all()) if (key.equals(r.key())) return r;
+            }
+            return next(store, direction, connections, true);
+        }
     }
 
     /**
@@ -261,10 +273,8 @@ public final class Runner {
     /**
      * After the app opens: a record left {@code running} by a process that
      * died is queued again if a host is still scheduled for it, and otherwise
-     * reported as interrupted. Returns true if there is queued work and no host
-     * is running it in this process, so the caller should schedule one: a job
-     * the system still holds (after a quota or other system stop it may hold it
-     * for a long time) is replaced by a fresh one while the app is visible.
+     * reported as interrupted. Returns true if queued work is left and no host
+     * is running it in this process.
      */
     public static boolean reconcile(TransferStore store, String direction, boolean hostScheduled) {
         synchronized (lock(direction)) {
@@ -294,6 +304,7 @@ public final class Runner {
      * The caller must have called {@link #begin}; this always lets go.
      */
     public static Outcome drain(TransferStore store, String direction, Host host) {
+        boolean released = false;
         try {
             synchronized (lock(direction)) {
                 // A record left running by a process that died (killed, or stopped mid-run) is this
@@ -311,7 +322,10 @@ public final class Runner {
                     if (host.systemStopReason() != null) return Outcome.RESCHEDULE;
                     r = next(store, direction, host.connections(), host.waitsForNetwork());
                     if (r == null) {
-                        active.put(direction, false);
+                        // Let go in the same step as finding nothing to run, so a transfer queued after
+                        // this finds no host and schedules one; the finally then leaves the queue alone.
+                        release(direction);
+                        released = true;
                         return store.nextQueued(direction) == null ? Outcome.DONE : Outcome.WAITING;
                     }
                     r.state = TransferRecord.RUNNING;
@@ -329,11 +343,15 @@ public final class Runner {
                 if (outcome != null) return outcome;
             }
         } finally {
-            synchronized (lock(direction)) {
-                active.put(direction, false);
-                holders.remove(direction);
-                current.remove(direction);
-            }
+            if (!released) release(direction);
+        }
+    }
+
+    private static void release(String direction) {
+        synchronized (lock(direction)) {
+            active.put(direction, false);
+            holders.remove(direction);
+            current.remove(direction);
         }
     }
 

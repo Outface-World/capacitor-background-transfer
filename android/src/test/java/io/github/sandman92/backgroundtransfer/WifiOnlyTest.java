@@ -147,7 +147,7 @@ public class WifiOnlyTest {
         assertEquals(0, w.idleRuns);
         assertTrue("the server got nothing", server.log.isEmpty());
         assertEquals(Arrays.asList("stateChange w queued"), states());
-        assertNull("nothing to post a notification for", Runner.peek(store, TransferRecord.DOWNLOAD, job.connections));
+        assertNull("nothing to post a notification for", Runner.shown(store, TransferRecord.DOWNLOAD, job.connections));
     }
 
     @Test
@@ -156,7 +156,7 @@ public class WifiOnlyTest {
         job.connections.allowed = false;
         Runner.enqueue(store, download("w", true));
         Runner.enqueue(store, download("n", false));
-        assertEquals("n", Runner.peek(store, TransferRecord.DOWNLOAD, job.connections).id);
+        assertEquals("n", Runner.shown(store, TransferRecord.DOWNLOAD, job.connections).id);
         assertEquals(Runner.Outcome.WAITING, drain(TransferRecord.DOWNLOAD, job));
         assertEquals(TransferRecord.FINISHED, get("n").state);
         assertEquals(TransferRecord.QUEUED, get("w").state);
@@ -206,7 +206,7 @@ public class WifiOnlyTest {
         TransferRecord w = get("w");
         assertEquals(TransferRecord.QUEUED, w.state);
         assertTrue("its part is kept: " + w.bytes, w.bytes > 0 && w.bytes < server.object.length);
-        assertEquals("each retry refused before sending", Runner.retries, job.connections.refused.get());
+        assertEquals("the retry refused before sending, and not tried again", 1, job.connections.refused.get());
         assertEquals("n went past it", TransferRecord.FINISHED, get("n").state);
         assertEquals("w's first request and n's only", 2, server.log.size());
 
@@ -287,7 +287,7 @@ public class WifiOnlyTest {
         TransferRecord w = get("w");
         assertEquals(TransferRecord.INTERRUPTED, w.state);
         assertEquals(TransferException.Reason.NETWORK, w.reason);
-        assertEquals(Runner.retries, worker.connections.refused.get());
+        assertEquals(1, worker.connections.refused.get());
         assertEquals(TransferRecord.FINISHED, get("n").state);
         // Started again on an allowed connection, it carries on from where it stopped.
         worker.connections.allowed = true;
@@ -308,6 +308,107 @@ public class WifiOnlyTest {
         worker.connections.connected = false;
         assertEquals(Runner.Outcome.INTERRUPTED, drain(TransferRecord.DOWNLOAD, worker));
         assertEquals(TransferRecord.QUEUED, get("n").state);
+    }
+
+    // A refused request, the queue's hand-off, the notification and a cancel.
+
+    @Test
+    public void aRefusedRequestIsNotRetriedAfterAPause() {
+        Runner.retries = 3;
+        Runner.backoffMillis = 400;
+        RunnerTest.Host job = new RunnerTest.Host(true);
+        Runner.enqueue(store, download("w", true));
+        server.dropCount.set(1);
+        dropAllowedOnFirstBytes(job, "w");
+        long start = System.currentTimeMillis();
+        assertEquals(Runner.Outcome.WAITING, drain(TransferRecord.DOWNLOAD, job));
+        long took = System.currentTimeMillis() - start;
+        assertEquals(1, job.connections.refused.get());
+        assertTrue("one pause after the drop, none after the refusal: " + took + " ms", took < 1200);
+    }
+
+    @Test
+    public void anUploadRefusedForWantOfAnAllowedConnectionIsNotRetried() {
+        int[] tries = { 0 };
+        TransferException e = null;
+        try {
+            UploadAdapters.withRetries(3, 400, new Bytes.Recorder(), () -> {
+                tries[0]++;
+                throw new TransferException(TransferException.Reason.NETWORK, "query", 0, new Connections.NoAllowedConnection());
+            });
+        } catch (TransferException thrown) {
+            e = thrown;
+        }
+        assertEquals(TransferException.Reason.NETWORK, e.reason);
+        assertTrue(e.isResumable());
+        assertEquals(1, tries[0]);
+    }
+
+    @Test
+    public void theMessageHoldsWithNoConnectionAtAll() {
+        String message = new Connections.NoAllowedConnection().getMessage();
+        assertEquals("no unmetered connection (wifiOnly)", message);
+    }
+
+    @Test
+    public void aHostThatClaimsTheQueueAsADrainEndsKeepsIt() throws Exception {
+        // The other job polls begin() to take the queue the moment a drain lets go; the drain's own
+        // clean-up must not wipe that claim. The gap is narrow, so the hand-off runs many times.
+        RunnerTest.Host job = new RunnerTest.Host(true);
+        for (int i = 0; i < 3000; i++) {
+            assertTrue(Runner.begin(TransferRecord.DOWNLOAD, "a"));
+            boolean[] claimed = { false };
+            boolean[] trying = { false };
+            Thread other = new Thread(() -> {
+                while (!Runner.begin(TransferRecord.DOWNLOAD, "b")) trying[0] = true;
+                claimed[0] = true;
+            });
+            other.start();
+            while (!trying[0]) Thread.onSpinWait();
+            assertEquals(Runner.Outcome.DONE, Runner.drain(store, TransferRecord.DOWNLOAD, job));
+            other.join(5000);
+            assertTrue(claimed[0]);
+            assertEquals("run " + i, "b", Runner.holder(TransferRecord.DOWNLOAD));
+            Runner.end(TransferRecord.DOWNLOAD);
+        }
+    }
+
+    @Test
+    public void aCancelWhileTheWorkerLooksForANextTransferStaysCancelled() throws Exception {
+        Runner.enqueue(store, download("w", true));
+        // allowed() is asked between reading the queue and storing the transfer interrupted:
+        // a cancel from another thread then must wait for the store, not be written over.
+        FakeConnections connections = new FakeConnections() {
+            @Override
+            public boolean allowed() {
+                Thread cancel = new Thread(() -> Runner.cancel(store, TransferRecord.DOWNLOAD, "w"));
+                cancel.start();
+                try {
+                    cancel.join(300);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return false;
+            }
+        };
+        assertNull(Runner.next(store, TransferRecord.DOWNLOAD, connections, false));
+        for (int i = 0; i < 100 && !TransferRecord.CANCELLED.equals(get("w").state); i++) Thread.sleep(20);
+        assertEquals(TransferRecord.CANCELLED, get("w").state);
+    }
+
+    @Test
+    public void aJobStartingWhileTheOtherRunsATransferNamesThatOne() {
+        RunnerTest.Host job = new RunnerTest.Host(true);
+        Runner.enqueue(store, download("a", false));
+        Runner.enqueue(store, download("b", false));
+        String[] shown = { null };
+        Runner.setEvents((name, r) -> {
+            if (name.equals("stateChange") && r.id.equals("a") && TransferRecord.RUNNING.equals(r.state)) {
+                shown[0] = Runner.shown(store, TransferRecord.DOWNLOAD, job.connections).id;
+            }
+        });
+        drain(TransferRecord.DOWNLOAD, job);
+        assertEquals("a", shown[0]);
     }
 
     // Off means unchanged.

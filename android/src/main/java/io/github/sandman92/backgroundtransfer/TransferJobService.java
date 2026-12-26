@@ -35,11 +35,11 @@ public class TransferJobService extends JobService {
         JobRuns.Run run = runs.start(jobId);
         TransferStore store = Scheduler.store(this);
         // A user-initiated job must post its notification as soon as it starts. Both jobs of a
-        // direction post under one id, so only the one running the queue shows.
+        // direction post under one id, so it names the transfer the other job may be running.
         setNotification(
             params,
             Notifications.idFor(direction),
-            Notifications.build(this, direction, Runner.peek(store, direction, connections)),
+            Notifications.build(this, direction, Runner.shown(store, direction, connections)),
             JOB_END_NOTIFICATION_POLICY_REMOVE
         );
         new Thread(() -> {
