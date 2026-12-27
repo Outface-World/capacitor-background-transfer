@@ -51,6 +51,30 @@ describe('on the web', () => {
   });
 });
 
+describe('wifiOnly', () => {
+  it('reaches the native side on upload and download', async () => {
+    const native = fakeNative();
+    await wrap(native).upload({ id: 'v1', url: 'https://x/u', path: '/v1', wifiOnly: true });
+    await wrap(native).download({ id: 'v1', url: 'https://x/d', path: '/v1', wifiOnly: true });
+    expect(native.upload).toHaveBeenCalledWith(expect.objectContaining({ wifiOnly: true }));
+    expect(native.download).toHaveBeenCalledWith(expect.objectContaining({ wifiOnly: true }));
+  });
+
+  it('is refused before the native side when it is not a boolean', async () => {
+    const native = fakeNative();
+    await expect(
+      wrap(native).download({ id: 'v1', url: 'https://x/d', path: '/v1', wifiOnly: 'yes' } as never),
+    ).rejects.toThrow('wifiOnly must be true or false');
+    expect(native.download).not.toHaveBeenCalled();
+  });
+
+  it('is still refused on the web', async () => {
+    await expect(
+      BackgroundTransfer.download({ id: 'v1', url: 'https://x/d', path: '/v1', wifiOnly: true }),
+    ).rejects.toMatchObject({ code: 'UNAVAILABLE' });
+  });
+});
+
 describe('upload protocol', () => {
   it('defaults to firebase-resumable', async () => {
     const native = fakeNative();

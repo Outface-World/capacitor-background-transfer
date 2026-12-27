@@ -7,7 +7,7 @@ and how to start it again. For setup and a first upload see the [README](../READ
 
 | | Android 14+ (API 34+) | Android 6 to 13 | iOS |
 |---|---|---|---|
-| Mechanism | A user-initiated data transfer job, one per direction | A WorkManager worker promoted to a `dataSync` foreground service, one per direction | A background `URLSession` per direction, one connection per host |
+| Mechanism | A user-initiated data transfer job, one per direction, and a second while a `wifiOnly` transfer is queued ([Wi-Fi only](#wi-fi-only)) | A WorkManager worker promoted to a `dataSync` foreground service, one per direction | A background `URLSession` per direction, one connection per host |
 | Upload | Read from the file in place: everything the session lacks in one request (`firebase-resumable`), each part or block, or the whole file (`put`) | Same | `firebase-resumable`: the whole file in one request when the server holds nothing, otherwise a temporary copy of the remaining bytes (a background session can't send a byte range). `s3-multipart`, `azure-blocks`: each part or block from a temporary copy of its range, one at a time while the app is on screen and every remaining one handed over at once when it leaves (the session still sends them one by one). `put`: the file in place. Copies are deleted when their task ends |
 | Download | Streamed to `<path>.part`, resumed with `Range` | Same | A background download task, resumed from the system's resume data or with `Range`. While it runs the bytes are in the system's own temporary file |
 | Locked, Doze, removed from Recents | Carries on | Carries on | Carries on in the system's transfer daemon, also after the app's process ends |
@@ -82,6 +82,54 @@ Some details:
   the plugin's own storage, no `..`, and no download onto a symbolic link (checked again when the
   bytes land). The URL's scheme and the headers (one line each, no control characters) are checked
   natively too.
+
+## Wi-Fi only
+
+A transfer started with `wifiOnly: true` moves bytes only on an allowed connection: one the device
+counts as neither mobile data nor metered. On Android that is the default network when it has the
+system's "not metered" capability, so Ethernet counts and a Wi-Fi network marked as metered doesn't.
+On iOS every request of the transfer has `allowsCellularAccess` and `allowsExpensiveNetworkAccess`
+false, so neither cellular nor an expensive network (a Personal Hotspot) is used. Low Data Mode, Data
+Saver and roaming are not considered. The option is in the stored record, so it holds for every run
+the system starts, after the app's process ends and after a restart.
+
+| | Android 14+ | Android 6 to 13 | iOS |
+|---|---|---|---|
+| Started with no allowed connection | Stays `queued`, with no notification, and runs once an allowed connection appears, with the app on screen, in the background or removed from Recents | `interrupted` (`network`) at once; start it again on an allowed connection and it carries on | A download, a `put` and an `s3-multipart` upload without `listPartsUrl` stay `queued` in the system and run once an allowed connection appears, with the app in the background or ended by the system too. An upload that asks the server first (`firebase-resumable`, `s3-multipart` with `listPartsUrl`, `azure-blocks`) is `interrupted` (`network`) within seconds and sends nothing, because the question is a plain request that can't wait in the background |
+| The allowed connection goes part-way | No further request, retries included; back to `queued`, carrying on from where it stopped when an allowed connection returns | No further request, retries included; `interrupted` (`network`) | The task waits in the system or is `interrupted` (`network`), as after a dropped connection; nothing of it moves on mobile data. A session check that can't be asked ends as a check with no answer does |
+| Other transfers in the same direction | Go past a waiting one: one started later without the option runs on mobile data, and the waiting one stays `queued` | Go past it, the interrupted one stays `interrupted` | The system orders the tasks, as for every transfer |
+| On an allowed connection | The order is as before: oldest first, one at a time per direction | The same | As before |
+
+How Android does it:
+
+- **Two jobs per direction on Android 14+.** The job on any network runs the queue as before and
+  passes over a `wifiOnly` transfer while there is no allowed connection. A second user-initiated
+  job, with `NETWORK_TYPE_UNMETERED`, is scheduled whenever a `wifiOnly` transfer is queued, so the
+  system starts it once such a network appears, even with the app closed; a user-initiated job can
+  only be scheduled while the app is on screen, so it has to be scheduled then, beside the other.
+  One job runs the queue at a time. While the other job of the direction runs it, a job that starts
+  waits for it, and the two post their notification under one id, so one shows, naming the transfer
+  that runs. The job on any
+  network isn't scheduled while only `wifiOnly` transfers are queued, so a waiting transfer shows
+  no notification.
+- **Every request checks the connection.** A `wifiOnly` transfer's requests, retries included, open
+  on the default network only when it is allowed at that moment, and are bound to it, so a request
+  never moves to mobile data when Wi-Fi goes; with no allowed connection a request is refused
+  before anything is sent and not tried again after a pause, and the run ends as after a dropped
+  connection.
+- **Below Android 14** the worker can't wait for a network, so a `wifiOnly` transfer with no allowed
+  connection is reported `interrupted` when it is started or reached in the queue, and the worker
+  goes on with the next transfer.
+
+On iOS a download started again from the system's resume data keeps that attempt's request, network
+limit included, so the resume data is used only when the earlier attempt had the same `wifiOnly`;
+otherwise the download starts afresh with a request of its own.
+
+To change the option of a `queued` or `running` transfer, `cancel()` it and start it again: starting
+it again with the same `id` changes nothing. An upload then carries on from what the server holds; a
+download starts from zero. No state or event says that a transfer waits for an allowed connection (iOS
+doesn't tell a background session that a task waits): the record shows `wifiOnly: true` and `queued`,
+and an app that wants to say why checks the connection itself.
 
 ## Starting a transfer again
 

@@ -212,6 +212,12 @@ again with the same `id` carries on from where it stopped.
 hours a day. iOS may defer transfers started while the app is in the background. On iOS, resuming
 an upload part-way needs temporary disk space for a copy of the bytes still to send.
 
+**Can a transfer stay off mobile data?** Pass `wifiOnly: true` to `upload()` or `download()`. The
+transfer then moves bytes only on a connection the device counts as neither mobile data nor
+metered. On Android 14+ and, for most transfers, on iOS it waits for one; below Android 14, and for
+an iOS upload that asks the server first, it is reported `interrupted` (`network`). The record shows
+`wifiOnly: true`. [docs/how-it-works.md](docs/how-it-works.md#wi-fi-only) has the details.
+
 **Where do my headers go?** To the host in the URL, and nowhere else: a redirect to another host
 is refused rather than followed (on iOS, where the system follows it by itself, the transfer is
 reported `session-refused` when it ends). While a transfer is queued or running its record,
@@ -427,6 +433,7 @@ What the plugin knows about one transfer.
 | **`reason`**     | <code><a href="#transferfailurereason">TransferFailureReason</a></code> | Set when `state` is `failed`, `cancelled` or `interrupted`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **`message`**    | <code>string</code>                                                     | Detail for logs; not for showing to people.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **`httpStatus`** | <code>number</code>                                                     | HTTP status of the response that stopped it, when there was one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **`wifiOnly`**   | <code>true</code>                                                       | Set when the transfer was started with `wifiOnly: true`; absent otherwise.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | **`updatedAt`**  | <code>number</code>                                                     | Milliseconds since the epoch.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 
@@ -470,8 +477,10 @@ Which way a transfer moves bytes.
 
 Where a transfer is.
 
-- `queued`: waiting its turn (one transfer runs per direction), or waiting
-  for the network on Android 14+, where the system restarts it.
+- `queued`: waiting its turn (one transfer runs per direction), waiting
+  for the network on Android 14+, where the system restarts it, or, for a
+  `wifiOnly` transfer, waiting for an allowed connection on Android 14+ and
+  in the system's hands on iOS (see `wifiOnly`).
 - `running`: bytes are moving.
 - `interrupted`: stopped by a network drop, the app being swiped away or
   the system, and won't restart by itself. Start it again with the same

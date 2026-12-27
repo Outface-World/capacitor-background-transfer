@@ -109,6 +109,16 @@ public final class TransferStore {
         if (records.remove(TransferRecord.keyOf(direction, id)) != null) save();
     }
 
+    /** Every queued transfer in {@code direction}, oldest first. */
+    public synchronized List<TransferRecord> queued(String direction) {
+        List<TransferRecord> out = new ArrayList<>();
+        for (TransferRecord r : records.values()) {
+            if (direction.equals(r.direction) && TransferRecord.QUEUED.equals(r.state)) out.add(copy(r));
+        }
+        out.sort((a, b) -> Long.compare(a.queuedAt, b.queuedAt));
+        return out;
+    }
+
     /** The oldest queued transfer in {@code direction}, or null. */
     public synchronized TransferRecord nextQueued(String direction) {
         TransferRecord next = null;

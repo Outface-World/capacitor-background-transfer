@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { checkTransferOptions, checkUploadOptions, toPlainPath } from '../src/validate';
@@ -59,6 +60,28 @@ describe('checkTransferOptions', () => {
     [{ ...ok, headers: { '': 'v' } }, 'header  must be one line'],
   ])('refuses %j', (options, message) => {
     expect(() => checkTransferOptions(options as never)).toThrow(message);
+  });
+
+  it.each([true, false])('passes wifiOnly %j through', (wifiOnly) => {
+    expect(checkTransferOptions({ ...ok, wifiOnly }).wifiOnly).toBe(wifiOnly);
+  });
+
+  it('leaves wifiOnly out when it is omitted', () => {
+    expect('wifiOnly' in checkTransferOptions(ok)).toBe(false);
+  });
+
+  it.each([['yes'], [1], [0], [null], [{}]])('refuses wifiOnly %j', (wifiOnly) => {
+    expect(() => checkTransferOptions({ ...ok, wifiOnly } as never)).toThrow('wifiOnly must be true or false');
+    expect(() => checkUploadOptions({ ...ok, wifiOnly } as never)).toThrow('wifiOnly must be true or false');
+  });
+
+  it('refuses wifiOnly with the same words as Android and iOS', () => {
+    const words = 'wifiOnly must be true or false';
+    const read = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), 'utf8');
+    expect(read('android/src/main/java/io/github/sandman92/backgroundtransfer/TransferPaths.java')).toContain(
+      `"${words}"`,
+    );
+    expect(read('ios/Sources/BackgroundTransferCore/TransferPaths.swift')).toContain(`"${words}"`);
   });
 
   it('accepts non-ASCII text in a header value', () => {

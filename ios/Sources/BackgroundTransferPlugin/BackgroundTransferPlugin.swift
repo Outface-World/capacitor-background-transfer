@@ -75,6 +75,12 @@ public class BackgroundTransferPlugin: CAPPlugin, CAPBridgedPlugin, TransferList
             return
         }
         var record = TransferRecord(id: id, direction: direction, url: url, path: path)
+        let wifiOnly = call.options?["wifiOnly"]
+        if let refused = TransferPaths.checkWifiOnly(wifiOnly) {
+            call.reject(refused)
+            return
+        }
+        if (wifiOnly as? Bool) == true { record.wifiOnly = true }
         if direction == .upload {
             guard let chosen = UploadProtocol.resolve(call.getString("protocol")) else {
                 call.reject(UploadProtocol.refusal)

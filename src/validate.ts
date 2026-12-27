@@ -15,10 +15,11 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
  */
 export function checkTransferOptions<T extends UploadOptions | DownloadOptions>(options: T): T {
   if (!options || typeof options !== 'object') throw new Error('options are required');
-  const { id, url, path, headers } = options;
+  const { id, url, path, headers, wifiOnly } = options;
   if (typeof id !== 'string' || id.trim() === '') throw new Error('id is required');
   if (typeof url !== 'string' || !HTTP_URL.test(url)) throw new Error('url must be an http or https URL');
   const plain = toPlainPath(path);
+  if (wifiOnly !== undefined && typeof wifiOnly !== 'boolean') throw new Error('wifiOnly must be true or false');
   if (headers !== undefined) {
     if (headers === null || typeof headers !== 'object' || Array.isArray(headers)) {
       throw new Error('headers must be an object of strings');

@@ -37,6 +37,8 @@ async function run({ op, args = {} }) {
       return BackgroundTransfer.isAvailable();
     case 'upload':
       return BackgroundTransfer.upload(await withPath(args));
+    case 'download':
+      return BackgroundTransfer.download(await withPath(args));
     case 'cancel':
       return BackgroundTransfer.cancel(args);
     case 'list':

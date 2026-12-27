@@ -72,7 +72,7 @@ public final class Uploader implements UploadAdapter {
     private long attempt(String url, File file, Map<String, String> headers, Progress progress, long[] held) throws TransferException {
         if (!file.isFile()) throw new TransferException(TransferException.Reason.FILE_MISSING, "no file at " + file);
         long total = file.length();
-        Status status = query(url, headers);
+        Status status = query(url, headers, progress);
         if (status.received > total) {
             throw new TransferException(
                 TransferException.Reason.SIZE_MISMATCH,
@@ -141,10 +141,10 @@ public final class Uploader implements UploadAdapter {
     }
 
     /** Asks the session how many bytes it holds. */
-    public static Status query(String url, Map<String, String> headers) throws TransferException {
+    public static Status query(String url, Map<String, String> headers, Progress progress) throws TransferException {
         HttpURLConnection c = null;
         try {
-            c = open(url, headers);
+            c = open(url, headers, progress);
             c.setRequestProperty("X-Goog-Upload-Command", "query");
             c.setFixedLengthStreamingMode(0);
             c.getOutputStream().close();
@@ -175,8 +175,8 @@ public final class Uploader implements UploadAdapter {
         return new Status(n, status != null && "final".equalsIgnoreCase(status.trim()));
     }
 
-    static HttpURLConnection open(String url, Map<String, String> headers) throws IOException {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+    static HttpURLConnection open(String url, Map<String, String> headers, Progress progress) throws IOException {
+        HttpURLConnection c = (HttpURLConnection) Http.open(new URL(url), progress);
         c.setRequestMethod("POST");
         c.setInstanceFollowRedirects(false);
         c.setDoOutput(true);

@@ -74,7 +74,7 @@ public final class Downloader {
             try {
                 return attempt(url, dest, headers, progress, true);
             } catch (TransferException e) {
-                if (!TransferException.Reason.NETWORK.equals(e.reason) || attempt >= retries) throw e;
+                if (!TransferException.Reason.NETWORK.equals(e.reason) || attempt >= retries || Connections.refused(e)) throw e;
                 attempt++;
                 Pause.sleep(backoffMillis << (attempt - 1), progress);
             }
@@ -99,7 +99,7 @@ public final class Downloader {
             int code;
             int hops = 0;
             while (true) {
-                c = (HttpURLConnection) target.openConnection();
+                c = (HttpURLConnection) Http.open(target, progress);
                 c.setInstanceFollowRedirects(false);
                 c.setUseCaches(false);
                 c.setConnectTimeout(30_000);

@@ -13,7 +13,7 @@ public enum PartsUpload {
 
     public static func putRequest(_ r: TransferRecord) -> URLRequest? {
         guard let url = URL(string: r.url) else { return nil }
-        var request = URLRequest(url: url)
+        var request = Requests.make(url, for: r)
         request.httpMethod = "PUT"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }
@@ -65,7 +65,7 @@ public enum PartsUpload {
             target = r.listPartsUrl
         }
         guard let t = target, let url = URL(string: t) else { return nil }
-        var request = URLRequest(url: url)
+        var request = Requests.make(url, for: r)
         request.httpMethod = "GET"
         for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }
         return request
@@ -190,7 +190,7 @@ public enum PartsUpload {
             target = r.partUrls.flatMap { $0.indices.contains(n - 1) ? $0[n - 1] : nil }
         }
         guard let t = target, let url = URL(string: t) else { return nil }
-        var request = URLRequest(url: url)
+        var request = Requests.make(url, for: r)
         request.httpMethod = "PUT"
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         for (k, v) in isAzure(r) ? blockHeaders(r.headers) : r.headers { request.setValue(v, forHTTPHeaderField: k) }
@@ -281,7 +281,7 @@ public enum PartsUpload {
         let n = count(r, size: size)
         let target = isAzure(r) ? withQuery(r.url, "comp=blocklist") : r.url
         guard let url = URL(string: target) else { return nil }
-        var request = URLRequest(url: url)
+        var request = Requests.make(url, for: r)
         request.httpMethod = isAzure(r) ? "PUT" : "POST"
         request.setValue("application/xml", forHTTPHeaderField: "Content-Type")
         for (k, v) in r.headers { request.setValue(v, forHTTPHeaderField: k) }

@@ -8,6 +8,7 @@ import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
@@ -15,6 +16,11 @@ import java.util.Map;
 
 /** One request of an upload in parts, with its body read from the file in place or from memory. */
 final class Http {
+
+    /** Opens {@code url} through {@code progress} (which picks the network), or on the default network without one. */
+    static URLConnection open(URL url, Progress progress) throws IOException {
+        return progress != null ? progress.open(url) : url.openConnection();
+    }
 
     /** Bytes written per piece, between progress reports and stop checks. */
     static final int PIECE = 64 * 1024;
@@ -113,7 +119,7 @@ final class Http {
     ) throws TransferException {
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(url).openConnection();
+            c = (HttpURLConnection) open(new URL(url), progress);
             c.setRequestMethod(method);
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);

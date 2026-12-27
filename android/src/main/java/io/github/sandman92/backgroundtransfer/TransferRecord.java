@@ -53,6 +53,8 @@ public final class TransferRecord {
     public Map<Integer, String> parts = new TreeMap<>();
     /** The commit (S3 completion, Azure block list) has been sent: a lost answer isn't taken as success. */
     public boolean committing;
+    /** Runs on an allowed connection only ({@link Connections}); kept for every run the system starts. */
+    public boolean wifiOnly;
     public String channelId;
     public String channelName;
     public String title;
@@ -90,6 +92,7 @@ public final class TransferRecord {
         if (message != null) o.put("message", message);
         if (httpStatus != 0) o.put("httpStatus", httpStatus);
         o.put("updatedAt", updatedAt);
+        if (wifiOnly) o.put("wifiOnly", true);
         if (!forJs) {
             o.put("queuedAt", queuedAt);
             o.put("idleRuns", idleRuns);
@@ -158,6 +161,8 @@ public final class TransferRecord {
             }
         }
         r.committing = o.optBoolean("committing", false);
+        // A record stored by an earlier version has none: not Wi-Fi only.
+        r.wifiOnly = o.optBoolean("wifiOnly", false);
         return r;
     }
 }
