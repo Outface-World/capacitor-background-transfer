@@ -46,7 +46,8 @@ Some details:
   and a commit is marked sent before its body goes. An upload whose last request is answered so
   is `finished`; a part or block answered so is kept, and the stop is reported before the next
   one or the commit.
-- **Order.** On Android the queue runs in the order transfers were started. On iOS every
+- **Order.** On Android the queue runs in the order transfers were started, passing over a
+  `wifiOnly` transfer while there is no allowed connection ([Wi-Fi only](#wi-fi-only)). On iOS every
   transfer is handed to the system at once (one connection per host keeps them one at a time),
   and the system picks the order. Each part-way iOS upload has its remainder copy made when it
   is started, so the disk it borrows adds up across a queue.
